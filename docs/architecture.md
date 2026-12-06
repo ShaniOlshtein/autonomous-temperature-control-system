@@ -30,13 +30,14 @@ All module files (`.ino`, `.cpp`, `.h`) live in the sketch folder `cooking_tempe
 - Range validation: only in `config_store` setters (they return a status code). Hard limits: constants in `safety.h`; `config_store` static_asserts its ranges stay below them and never defines them; `safety.*` clamps at run time. Both layers protect independently.
 - Setting vs state: the timer **duration** is a setting; the **remaining time** is runtime state in `timer.*`. Only the duration is saved to flash.
 - Conflict rule: last write wins (`config_store`); local changes are notified to BLE.
-- Init order in `setup()` (Stage 1): `safetyInit()` first (both relay pins preset with `gpio_set_level` to `RELAY_INACTIVE_LEVEL`, then `pinMode`), Serial, `configInit()` (NVS load), display backlight, input, sensors, display, and `safetyEnableWatchdog()` last.
-- Loop order (Stage 2): input, config (deferred NVS save), display blink, sensors, timer, program, thermostat, safety, display redraw, display render.
+- Init order in `setup()` (Stage 1): `safetyInit()` first (both relay pins preset with `gpio_set_level` to `RELAY_INACTIVE_LEVEL`, then `pinMode`), Serial, `configInit()` (NVS load), display backlight, input, sensors, display, `bleServiceInit()` (blocks while the BLE host starts; relays already OFF), and `safetyEnableWatchdog()` last.
+- Loop order (Stage 3): input, config (deferred NVS save), BLE (applies queued writes and commands), display blink, sensors, timer, program, thermostat, safety, display redraw, display render.
+- START/STOP (Stage 3, `cooking.*`, owner control-logic): one path for buttons and BLE: `cookingStartManual()`, `cookingStop()`, `cookingStartProgram()`.
 - Programs (Stage 2, `program.*`, owner control-logic): runs the program stored by `config_store`; the thermostat uses the step target while a program runs.
 - The thermostat only returns a request (`THERMOSTAT_OFF_NOW` / `THERMOSTAT_OFF` / `THERMOSTAT_ON`); `safety` decides and is the only module that writes relay pins. OFF_NOW (fault, lockout, stop, timer finished, COLD) is immediate; a hysteresis OFF waits for `SAFETY_MIN_ON_MS`; ON waits for `SAFETY_MIN_OFF_MS`.
 - Watchdog: core task watchdog (`enableLoopWDT()`), 5 s, panic and reboot; the core feeds it before every `loop()`. If arming fails the heater stays locked OFF.
 - Status bits: `safetyGetStatusBits()` (bits per `docs/ble_spec.md`, plus 8 = sensor stale, 9 = program running, 10 = program finished).
-- Tasks: the control loop is highest priority and never blocks; BLE runs in its own task (NimBLE); UI refresh runs in the main loop.
+- Tasks: the Arduino loop task (priority 1) runs alone on core 1 and never blocks; it does control, BLE-queue processing and UI. The NimBLE host runs in its own task on core 0; its callbacks only queue data for the loop.
 - Pins come only from `pins.h`.
 
 ## Stages

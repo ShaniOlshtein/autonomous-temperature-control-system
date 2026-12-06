@@ -10,8 +10,10 @@
 //   timer.*         - cooking state and countdown (remaining time; runtime only) (control-logic)
 //   program.*       - runs the stored program (step targets and holds) (control-logic)
 //   thermostat.*    - HEAT hysteresis control, requests the heater state (control-logic)
+//   cooking.*       - one START/STOP path for buttons and BLE (control-logic)
 //   display_ui.*    - TFT, sprites, rendering (display-ui)
 //   input.*         - ADKeyboard buttons (display-ui)
+//   ble_service.*   - BLE GATT service; queues writes, applies them in bleServiceUpdate() (ble-service)
 //
 // Watchdog: the core's loop task feeds the task watchdog before every loop() pass once
 // safetyEnableWatchdog() armed it (core 3.3.11 main.cpp), so loop() does not call feedLoopWDT().
@@ -24,6 +26,7 @@
 #include "timer.h"
 #include "program.h"
 #include "thermostat.h"
+#include "ble_service.h"
 
 void setup()
 {
@@ -35,6 +38,7 @@ void setup()
   inputInit();
   sensorsInit();
   displayUiInit();
+  bleServiceInit();          // decision 52: BLEDevice::init blocks (relays already OFF), so before the watchdog is armed
   safetyEnableWatchdog();    // LAST: a hung loop() resets the chip into the all-relays-OFF state
 }
 
@@ -42,6 +46,7 @@ void loop()
 {
   inputUpdate();
   configUpdate();            // deferred NVS save (CONFIG_SAVE_DELAY_MS after the last change)
+  bleServiceUpdate();        // applies queued BLE writes/commands before timer/program/thermostat in this pass
   displayUiUpdateBlink();
   sensorsUpdate();
   timerUpdate();
