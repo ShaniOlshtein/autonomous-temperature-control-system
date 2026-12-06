@@ -210,3 +210,11 @@ Entry format:
 - Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 383874 bytes (29%) ... Maximum is 1310720 bytes." "Global variables use 28840 bytes (8%) ... Maximum is 327680 bytes." No errors, no project-file warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (10 non-blocking notes, decision 53)
 - Verified / Assumed / Unknown: Verified: compile output; Preferences CONFIRMED. Assumed: decisions 50-53. Unknown: NVS behaviour on the device (bench test)
 - Open items: batched upload + bench test (test_plan Stage 2); Stage 3 BLE
+
+## 2026-12-06 — Stage 3: BLE service (feat/stage3-ble, decisions 52, 55-57)
+- Requested by: human (autonomous run, decision 39); decision 54 (develop merges need no bench test) from the human the same day
+- Delegated to: ble-service (preflight research, ble_spec.md rewrite, ble_service.*, qa fixes), control-logic (cooking.*, timer N4, .ino BLE hooks), display-ui (SW5 via cooking API, passkey overlay), build-runner (compile x2), qa-safety (review + focused re-review), git-release (Stage 2 commit/merge, agent file chore commit)
+- Files changed: cooking_temperature_control/{ble_service.* (new), cooking.* (new), timer.*, input.cpp, display_ui.*, cooking_temperature_control.ino}, docs/{ble_spec,architecture,decisions,dependencies,test_plan,worklog}.md; earlier: .claude/agents/git-release.md (human-requested, commit f3392fb)
+- Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 671473 bytes (51%) ... Maximum is 1310720 bytes." "Global variables use 36400 bytes (11%) ... Maximum is 327680 bytes." No errors, no project-file warnings. qa-safety: APPROVED WITH NON-BLOCKING NOTES (first review findings 1-3 fixed and re-reviewed). BLE bundled library CONFIRMED; 4MB flash kept (decision 55)
+- Verified / Assumed / Unknown: Verified: compile output; library APIs read by ble-service and qa-safety. Assumed: decisions 52, 55-57, NimBLE enforces ENC/AUTHEN flags, onRead runs on the first read. Unknown: all RF/pairing behaviour (bench test with nRF Connect)
+- Open items: batched upload + bench test (test_plan Stage 3); Stage 4 display (BLE status, program, faults, E1, G4, overlay not hiding faults)

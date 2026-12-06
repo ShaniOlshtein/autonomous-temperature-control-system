@@ -5,6 +5,11 @@
 // finished flag). The remaining time is never saved to flash.
 // Stage 1 (decision 45): E4 timer reaching 0 stops cooking; E3 timer ON while cooking restarts the second.
 // The manual timer does not count (and E4 does not fire) while a program runs (program.*, decision 50).
+// Stage 3 (decision 53 N4): when the duration setting is changed by any writer other than
+// timerAddSeconds() (BLE, reset to defaults) while cooking, the remaining time stays unchanged
+// unless it is above the new duration; then remaining = new duration. Detected by polling the
+// setting in timerUpdate(), timerGetRemainingSeconds() and timerAddSeconds() (loop task only).
+// With the timer ON, a new duration of 0 therefore stops cooking in the next timerUpdate() (E4).
 // This module never calls display code.
 #include <stdint.h>
 
@@ -28,7 +33,7 @@ int timerGetRemainingSeconds();
 
 // Button edit (source LOCAL): changes the duration setting by delta (computed signed, stops at 0;
 // config_store clamps the upper limit). While cooking, the remaining time changes by the delta
-// that was actually applied to the duration, and stops at 0.
+// that was actually applied to the duration, and stops at 0. (Not affected by the N4 rule.)
 void timerAddSeconds(int delta);
 
 // True while cooking is active (after START, until STOP, until the timer finishes, or until a

@@ -7,6 +7,8 @@
 #include "timer.h"
 #include "config_store.h"
 #include "sensors.h"
+#include "ble_service.h"
+#include <stdio.h>
 
 // 1. Screen dimensions
 static const int SCREEN_WIDTH = 320;
@@ -33,6 +35,10 @@ static SelectionField selectedField = TIMER_POWER;
 static bool selectedFieldVisible = true;
 static unsigned long lastBlinkMillis = 0;
 static const unsigned long SELECTION_BLINK_MS = 400;
+// BLE pairing passkey overlay (decision 52). While shown, it covers the whole screen and the
+// normal layout is not drawn; it is drawn only when it appears or the passkey changes.
+static bool passkeyOverlayShown = false;
+static uint32_t passkeyShown = 0;
 
 // 4. Render functions (defined once)
 static void renderTimer(bool isOn, String timeStr)
@@ -110,6 +116,56 @@ static void drawStaticUI()
   tft.drawString("Current Temp", (COL_WIDTH * 2) + (COL_WIDTH / 2), centerY, 2);
 }
 
+// Full-screen pairing passkey (decision 52). Never printed to Serial.
+static void drawPasskeyOverlay(uint32_t passkey)
+{
+  char digits[8];
+  snprintf(digits, sizeof(digits), "%06lu", (unsigned long)(passkey % 1000000UL));
+
+  tft.fillScreen(TFT_BLACK);
+  tft.drawRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, TFT_WHITE);
+  tft.setTextDatum(MC_DATUM);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString("Pairing PIN", SCREEN_WIDTH / 2, 28, 4);
+
+  // Font 6 (digits only, 48 px high), already used for the temperatures.
+  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  tft.drawString(digits, SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 4, 6);
+
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString("Enter this PIN on the phone", SCREEN_WIDTH / 2, SCREEN_HEIGHT - 22, 2);
+}
+
+// Returns true while the overlay is shown (the normal layout must not be drawn).
+// Draws the overlay only when it appears or the passkey changes; when it disappears, redraws
+// the static grid so the caller can render the three columns over it in the same pass.
+static bool updatePasskeyOverlay()
+{
+  uint32_t passkey = 0;
+  bool active = bleServiceGetPairingPasskey(&passkey);
+
+  if (active)
+  {
+    if (!passkeyOverlayShown || passkey != passkeyShown)
+    {
+      drawPasskeyOverlay(passkey);
+      passkeyOverlayShown = true;
+      passkeyShown = passkey;
+    }
+    return true;
+  }
+
+  if (passkeyOverlayShown)
+  {
+    passkeyOverlayShown = false;
+    passkeyShown = 0;
+    drawStaticUI();
+    uiNeedsRedraw = false;
+  }
+  return false;
+}
+
 // 6. Public functions
 void displayUiBacklightOn()
 {
@@ -150,7 +206,9 @@ void displayUiRedrawIfNeeded()
     displayUiSetCookingColor(cookingActive);
   }
 
-  if (uiNeedsRedraw)
+  // While the pairing overlay is shown the request stays pending; the overlay's removal
+  // redraws the static UI (with the current background colour) and clears it.
+  if (uiNeedsRedraw && !passkeyOverlayShown)
   {
     drawStaticUI();
     uiNeedsRedraw = false;
@@ -159,6 +217,11 @@ void displayUiRedrawIfNeeded()
 
 void displayUiRender()
 {
+  if (updatePasskeyOverlay())
+  {
+    return; // the overlay covers the screen; do not draw the columns over it
+  }
+
   int remainingSeconds = timerGetRemainingSeconds();
 
   int minutes = remainingSeconds / 60;

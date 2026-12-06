@@ -27,6 +27,9 @@ void displayUiUpdateBlink();
 void displayUiRedrawIfNeeded();
 
 // Builds the mm:ss string and renders the timer, target and current columns (reads module getters).
+// Stage 3 (decision 52): while bleServiceGetPairingPasskey() is true, shows a full-screen
+// pairing PIN overlay instead (drawn only when it appears or the passkey changes); when it ends,
+// the static UI and the columns are redrawn in the same call.
 void displayUiRender();
 
 // Sets the background color for the cooking state and requests a redraw on EVERY call (was updateCookingDisplayColor).

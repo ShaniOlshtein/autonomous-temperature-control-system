@@ -7,6 +7,7 @@
 #include "display_ui.h"
 #include "timer.h"
 #include "config_store.h"
+#include "cooking.h"
 
 static unsigned long lastAdKeyDebounceMillis = 0;
 static int lastAdKeyReading = 0;
@@ -121,15 +122,21 @@ static void handleActionButton(int button)
 static void handleSw5Press()
 {
   Serial.println("SW5 press: START");
-  timerSetCookingActive(true);
-  displayUiSetCookingColor(true);
-  timerInitializeForCooking();
+  // Stage 3 (decision 52): one START path shared with BLE.
+  // E2 fix (ASSUMPTION, Lead): repaint only on a real stopped -> cooking change, not on a press
+  // while already cooking (or while a program runs, COOKING_BUSY).
+  bool wasActive = cookingIsActive();
+  CookingResult r = cookingStartManual();
+  if (r == COOKING_OK && !wasActive)
+  {
+    displayUiSetCookingColor(true);
+  }
 }
 
 static void handleSw5LongPress()
 {
   Serial.println("SW5 long press: STOP");
-  timerSetCookingActive(false);
+  cookingStop();
   displayUiSetCookingColor(false);
 }
 
