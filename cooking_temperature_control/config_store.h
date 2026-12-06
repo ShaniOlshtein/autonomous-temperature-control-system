@@ -1,36 +1,167 @@
 // config_store.h
-// Thin settings holder, owner config-store. Stage 1 (decision 45): named ranges for the
-// target temperature and the hysteresis live here (single source of truth for ranges).
-// The full settings table, status codes, NVS, thread safety and the conflict rule come
-// in Stage 2. This file does not include safety.h: the hard limits in safety.h clamp
-// independently (hard max 105 C is above CONFIG_TARGET_MAX_C).
+// Settings store, owner config-store. Stage 2 (decision 50).
+// Single source of truth for every setting's type, unit, default and range (decision 7):
+// the BLE spec and the UI never repeat these numbers.
+//
+// Settings (type / unit / default / range):
+//   target temperature   float, deg C (stored in 0.1 C)   65.0      0.0 .. 100.0
+//   mode HOT/COLD        bool (true = HOT)                HOT       -
+//   hysteresis           float, deg C (stored in 0.1 C)   0.5       0.2 .. 10.0
+//   timer duration       uint32, seconds                  230       0 .. 359999
+//   timer enabled        bool                             false     -
+//   program (decision 47) up to 10 steps {target 0.1 C, hold s}; none by default
+// The timer DURATION is a setting (saved). The REMAINING time is runtime state in timer.*
+// and is never stored here (decision 13).
+//
+// Validation rules (only here; decision 7):
+//   - NaN / +-inf => CONFIG_INVALID, no change (any source).
+//   - Out of range from CONFIG_SRC_LOCAL (buttons/display): clamped to the nearest limit and
+//     CONFIG_OK is returned (today's button behaviour: the value stops at the limit).
+//   - Out of range from CONFIG_SRC_BLE or CONFIG_SRC_INTERNAL: CONFIG_OUT_OF_RANGE, no change.
+//   - Temperatures are rounded to 0.1 C (the BLE wire unit) before they are stored.
+//   - A program is never clamped (any source): invalid => error status, stored program unchanged.
+// Hard limits: the target range is checked at compile time against SAFETY_HARD_MAX_C
+// (safety.h, read only). safety.* still clamps independently at run time.
+//
+// Conflict rule (decision 9): last write wins. Every real change (new value differs from the
+// old one) from any source calls the one change callback with the key and the source, so BLE
+// can notify the phone and skip echoes of its own writes.
+//
+// Persistence: NVS via Preferences (core 3.3.11), namespace "brewctl", schema version key.
+// Missing, wrong-type or out-of-range keys fall back to that key's default (reported in one
+// Serial line by configInit()). Flash is written only from configUpdate(), CONFIG_SAVE_DELAY_MS
+// after the last change, and only for keys whose value differs from what is in flash.
+//
+// THREADING: NOT thread safe, by design (decision 50). Every function must be called from the
+// Arduino loop task only (setup()/loop()). BLE never calls setters from its own task: ble_service
+// queues writes and applies them from loop(). The change callback runs in the caller's context
+// (loop task) and must not call any config setter.
 #pragma once
+#include <stdint.h>
+#include "safety.h"
 
-// Target temperature range and default in degrees C (decision 45).
-constexpr float CONFIG_TARGET_MIN_C = 0.0f;
-constexpr float CONFIG_TARGET_MAX_C = 100.0f;
-constexpr float CONFIG_TARGET_DEFAULT_C = 65.0f;
+// ---- Ranges and defaults --------------------------------------------------------------------
 
-// Hysteresis range and default in degrees C (decision 45). Heater ON at
-// temp <= target - hysteresis, OFF at temp >= target (thermostat.*).
-// No setter yet (no writer exists); the range is used from Stage 2 on.
-constexpr float CONFIG_HYSTERESIS_MIN_C = 0.2f;
-constexpr float CONFIG_HYSTERESIS_MAX_C = 10.0f;
-constexpr float CONFIG_HYSTERESIS_DEFAULT_C = 0.5f;
+// Target temperature, 0.1 C units and C (decision 45).
+constexpr int16_t CONFIG_TARGET_MIN_DECI_C = 0;
+constexpr int16_t CONFIG_TARGET_MAX_DECI_C = 1000;
+constexpr int16_t CONFIG_TARGET_DEFAULT_DECI_C = 650;
+constexpr float CONFIG_TARGET_MIN_C = CONFIG_TARGET_MIN_DECI_C / 10.0f;
+constexpr float CONFIG_TARGET_MAX_C = CONFIG_TARGET_MAX_DECI_C / 10.0f;
+constexpr float CONFIG_TARGET_DEFAULT_C = CONFIG_TARGET_DEFAULT_DECI_C / 10.0f;
 
-// Returns the current target temperature in degrees C
-// (always within CONFIG_TARGET_MIN_C..CONFIG_TARGET_MAX_C).
-float configGetTargetTemp();
+static_assert(CONFIG_TARGET_MAX_C < SAFETY_HARD_MAX_C,
+              "CONFIG_TARGET_MAX_C must stay below the hard limit SAFETY_HARD_MAX_C (safety.h)");
+static_assert(CONFIG_TARGET_MIN_DECI_C <= CONFIG_TARGET_DEFAULT_DECI_C &&
+              CONFIG_TARGET_DEFAULT_DECI_C <= CONFIG_TARGET_MAX_DECI_C, "target default out of range");
 
-// Stores the target temperature, clamped to CONFIG_TARGET_MIN_C..CONFIG_TARGET_MAX_C
-// (fixes quirk E6: no upper limit before). A NaN value is ignored (previous value kept).
-void configSetTargetTemp(float value);
+// Mode default: true = HOT. COLD = all outputs OFF (decision 45; no cooler).
+constexpr bool CONFIG_MODE_HOT_DEFAULT = true;
 
-// Returns the hysteresis in degrees C (Stage 1: always CONFIG_HYSTERESIS_DEFAULT_C).
-float configGetHysteresisC();
+// Hysteresis, 0.1 C units and C (decision 45). Heater ON at temp <= target - hysteresis,
+// OFF at temp >= target (thermostat.*).
+constexpr uint16_t CONFIG_HYSTERESIS_MIN_DECI_C = 2;
+constexpr uint16_t CONFIG_HYSTERESIS_MAX_DECI_C = 100;
+constexpr uint16_t CONFIG_HYSTERESIS_DEFAULT_DECI_C = 5;
+constexpr float CONFIG_HYSTERESIS_MIN_C = CONFIG_HYSTERESIS_MIN_DECI_C / 10.0f;
+constexpr float CONFIG_HYSTERESIS_MAX_C = CONFIG_HYSTERESIS_MAX_DECI_C / 10.0f;
+constexpr float CONFIG_HYSTERESIS_DEFAULT_C = CONFIG_HYSTERESIS_DEFAULT_DECI_C / 10.0f;
+static_assert(CONFIG_HYSTERESIS_MIN_DECI_C <= CONFIG_HYSTERESIS_DEFAULT_DECI_C &&
+              CONFIG_HYSTERESIS_DEFAULT_DECI_C <= CONFIG_HYSTERESIS_MAX_DECI_C, "hysteresis default out of range");
 
-// Returns true for HOT, false for COLD. COLD = all outputs OFF (decision 45; no cooler).
-bool configGetIsHot();
+// Timer duration in seconds (decision 45). 359999 s = 99:59:59. Default 230 = today's start value.
+constexpr uint32_t CONFIG_TIMER_DURATION_MIN_S = 0;
+constexpr uint32_t CONFIG_TIMER_DURATION_MAX_S = 359999UL;
+constexpr uint32_t CONFIG_TIMER_DURATION_DEFAULT_S = 230UL;
+static_assert(CONFIG_TIMER_DURATION_DEFAULT_S <= CONFIG_TIMER_DURATION_MAX_S, "duration default out of range");
 
-// Stores the HOT/COLD mode (true = HOT).
-void configSetIsHot(bool hot);
+// Timer enabled default: false = today's boot state.
+constexpr bool CONFIG_TIMER_ENABLED_DEFAULT = false;
+
+// Program (decision 47).
+constexpr uint8_t CONFIG_PROGRAM_MAX_STEPS = 10;
+constexpr uint32_t CONFIG_PROGRAM_HOLD_MAX_S = 359999UL;
+
+// NVS save debounce: flash is written this long after the LAST change (wear protection).
+constexpr unsigned long CONFIG_SAVE_DELAY_MS = 5000UL;
+
+// NVS schema version. Stored data with another version is erased and defaults are used.
+constexpr uint8_t CONFIG_SCHEMA_VERSION = 1;
+
+// ---- Types ----------------------------------------------------------------------------------
+
+enum ConfigStatus : uint8_t { CONFIG_OK = 0, CONFIG_OUT_OF_RANGE, CONFIG_INVALID };
+enum ConfigSource : uint8_t { CONFIG_SRC_LOCAL = 0, CONFIG_SRC_BLE, CONFIG_SRC_INTERNAL };
+enum ConfigKey : uint8_t {
+  CONFIG_KEY_TARGET,
+  CONFIG_KEY_MODE,
+  CONFIG_KEY_HYSTERESIS,
+  CONFIG_KEY_TIMER_DURATION,
+  CONFIG_KEY_TIMER_ENABLED,
+  CONFIG_KEY_PROGRAM
+};
+typedef void (*ConfigChangeCallback)(ConfigKey key, ConfigSource source);
+
+// One program step: target in 0.1 C (CONFIG_TARGET_MIN_DECI_C..CONFIG_TARGET_MAX_DECI_C),
+// hold time in s (0..CONFIG_PROGRAM_HOLD_MAX_S).
+struct ProgramStep {
+  int16_t targetDeciC;
+  uint32_t holdS;
+};
+
+// ---- Lifecycle ------------------------------------------------------------------------------
+
+// Call once in setup() (after Serial.begin, before any reader). Loads NVS; a missing, wrong-type
+// or out-of-range key => that key's default (a corrupt key is rewritten by the next save).
+// Missing or different schema version => namespace erased, all defaults. NVS cannot be opened
+// => defaults, nothing is ever saved. Prints exactly one Serial summary line. Does not call the
+// change callback. Before configInit() all getters return the defaults.
+void configInit();
+
+// Call every loop() pass. Writes changed keys to NVS CONFIG_SAVE_DELAY_MS after the last change.
+// On a write failure it prints one line and retries after 60 s. Never writes otherwise.
+void configUpdate();
+
+// ---- Settings (getters always return an in-range value) -------------------------------------
+
+float configGetTargetTemp();   // deg C, multiple of 0.1
+ConfigStatus configSetTargetTemp(float c, ConfigSource src = CONFIG_SRC_LOCAL);
+
+bool configGetIsHot();         // true = HOT, false = COLD
+ConfigStatus configSetIsHot(bool hot, ConfigSource src = CONFIG_SRC_LOCAL);   // always CONFIG_OK
+
+float configGetHysteresisC();  // deg C, multiple of 0.1
+ConfigStatus configSetHysteresisC(float c, ConfigSource src = CONFIG_SRC_LOCAL);
+
+uint32_t configGetTimerDurationS();
+// NOTE for callers: the parameter is unsigned. Compute "duration - step" in a signed type and
+// stop at 0 before calling; a wrapped negative value is a huge number and a LOCAL write clamps
+// it to CONFIG_TIMER_DURATION_MAX_S.
+ConfigStatus configSetTimerDurationS(uint32_t s, ConfigSource src = CONFIG_SRC_LOCAL);
+
+bool configGetTimerEnabled();
+ConfigStatus configSetTimerEnabled(bool on, ConfigSource src = CONFIG_SRC_LOCAL);   // always CONFIG_OK
+
+// Restores every setting above to its default AND clears the stored program (ASSUMPTION:
+// "reset to defaults" includes the program). Calls the callback once per key that changed.
+// Never touches safety limits (they are compile-time constants in safety.h).
+void configResetDefaults(ConfigSource src);
+
+// One listener (BLE). nullptr removes it. Called after every real change, from any source,
+// in the caller's (loop task) context. The callback must not call config setters.
+void configSetChangeCallback(ConfigChangeCallback cb);
+
+// ---- Program (decision 47) ------------------------------------------------------------------
+
+// Stores the active program. count 1..CONFIG_PROGRAM_MAX_STEPS and steps != nullptr, else
+// CONFIG_INVALID; any target outside the target range or hold > CONFIG_PROGRAM_HOLD_MAX_S =>
+// CONFIG_OUT_OF_RANGE. On any error the stored program is unchanged (no clamping, any source).
+// Saved to NVS deferred like the settings. Callback key CONFIG_KEY_PROGRAM on a real change.
+ConfigStatus configSetProgram(const ProgramStep* steps, uint8_t count, ConfigSource src);
+
+// Copies up to maxSteps steps into out (out may be nullptr when maxSteps is 0) and returns the
+// stored step count (0 = no program).
+uint8_t configGetProgram(ProgramStep* out, uint8_t maxSteps);
+
+// Removes the stored program (no-op if none). Callback on a real change.
+void configClearProgram(ConfigSource src);

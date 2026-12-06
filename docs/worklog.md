@@ -202,3 +202,11 @@ Entry format:
 - Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 368614 bytes (28%) ... Maximum is 1310720 bytes." "Global variables use 28416 bytes (8%) ... Maximum is 327680 bytes." No errors, no project-file warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (notes N1 ble_spec bit 8, N2 E1 quirk, N4 timer range Stage 2, N6 watchdog not bench-testable, N7 over-temp not bench-testable)
 - Verified / Assumed / Unknown: Verified: compile output; GPIO10/11 on header (official schematic). Assumed: safety values (decision 44), control/sensor rules (45-46). Unknown: relay behaviour at boot/reset, 3.3 V drive margin (human bench test, not done)
 - Open items: batched upload + bench test (test_plan Stage 1); merge into develop after commit
+
+## 2026-12-06 — Stage 2: settings in NVS, timer duration vs remaining, program runner (feat/stage2-config, decisions 50-53)
+- Requested by: human (autonomous run, decision 39)
+- Delegated to: config-store (config_store.* rewrite: settings table, status codes, sources, NVS via Preferences, deferred save, change callback, program storage), control-logic (timer.* duration/remaining, program.* new, thermostat effective target, safety status bits 9/10, .ino), build-runner (compile), qa-safety (review); ble-service preflight for Stage 3 (read-only, decision 52)
+- Files changed: cooking_temperature_control/{config_store.*, timer.*, program.* (new), thermostat.*, safety.*, cooking_temperature_control.ino}, docs/{decisions,dependencies,architecture,test_plan,worklog}.md
+- Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 383874 bytes (29%) ... Maximum is 1310720 bytes." "Global variables use 28840 bytes (8%) ... Maximum is 327680 bytes." No errors, no project-file warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (10 non-blocking notes, decision 53)
+- Verified / Assumed / Unknown: Verified: compile output; Preferences CONFIRMED. Assumed: decisions 50-53. Unknown: NVS behaviour on the device (bench test)
+- Open items: batched upload + bench test (test_plan Stage 2); Stage 3 BLE

@@ -6,13 +6,16 @@
 #include "config_store.h"
 #include "sensors.h"
 #include "timer.h"
+#include "program.h"
 
 static ThermostatRequest request = THERMOSTAT_OFF_NOW;
 static bool heatDemand = false; // hysteresis memory: true between "ON threshold reached" and "target reached"
 
 void thermostatUpdate()
 {
-  float target = configGetTargetTemp();
+  // Decision 50: while a program runs, the current step's target is the effective target.
+  // (programGetTargetC() is NAN when no program runs; the NaN guard below then requests OFF_NOW.)
+  float target = programIsRunning() ? programGetTargetC() : configGetTargetTemp();
   float hysteresis = configGetHysteresisC();
 
   // Not a range check (config_store validates ranges): only refuses to compare against NaN,

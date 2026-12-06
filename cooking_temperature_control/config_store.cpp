@@ -1,45 +1,592 @@
 // config_store.cpp
-// Thin settings holder, owner config-store. Stage 1: target clamped to the range in
-// config_store.h (decision 45); hysteresis is a fixed default until Stage 2.
-#include "config_store.h"
+// Settings store, owner config-store. Stage 2 (decision 50). See config_store.h for the rules.
+// Loop task only (not thread safe by design, decision 50).
+#include <Arduino.h>
+#include <Preferences.h>
 #include <math.h>
+#include "config_store.h"
 
-static float targetTemp = CONFIG_TARGET_DEFAULT_C;
-static bool isHot = true;
+// The duration setter relies on the minimum being 0 (the parameter is unsigned).
+static_assert(CONFIG_TIMER_DURATION_MIN_S == 0, "configSetTimerDurationS assumes a minimum of 0");
+static_assert(CONFIG_PROGRAM_HOLD_MAX_S <= CONFIG_TIMER_DURATION_MAX_S, "program hold range");
+
+// ---- NVS layout (schema CONFIG_SCHEMA_VERSION) -----------------------------------------------
+static const char* const NVS_NAMESPACE = "brewctl";
+static const char* const KEY_SCHEMA = "schema"; // uint8  (PT_U8)  CONFIG_SCHEMA_VERSION
+static const char* const KEY_TARGET = "tgt";    // int16  (PT_I16) 0.1 C
+static const char* const KEY_HOT = "hot";       // uint8  (PT_U8)  1 = HOT, 0 = COLD
+static const char* const KEY_HYST = "hyst";     // uint16 (PT_U16) 0.1 C
+static const char* const KEY_TDUR = "tdur";     // uint32 (PT_U32) s
+static const char* const KEY_TEN = "ten";       // uint8  (PT_U8)  1 = enabled
+static const char* const KEY_PROG = "prog";     // blob   (PT_BLOB) see packProgram()
+
+// Program blob: byte 0 = count (1..10), then per step int16 targetDeciC LE + uint32 holdS LE.
+// Absent key = no program.
+static const size_t PROG_STEP_BYTES = 6;
+static const size_t PROG_BLOB_MAX = 1 + CONFIG_PROGRAM_MAX_STEPS * PROG_STEP_BYTES;
+
+static const unsigned long SAVE_RETRY_MS = 60000UL;
+
+struct Settings
+{
+  int16_t targetDeci;
+  bool hot;
+  uint16_t hystDeci;
+  uint32_t durationS;
+  bool timerEnabled;
+  uint8_t progCount;
+  ProgramStep prog[CONFIG_PROGRAM_MAX_STEPS];
+};
+
+static const Settings DEFAULTS = {
+    CONFIG_TARGET_DEFAULT_DECI_C, CONFIG_MODE_HOT_DEFAULT, CONFIG_HYSTERESIS_DEFAULT_DECI_C,
+    CONFIG_TIMER_DURATION_DEFAULT_S, CONFIG_TIMER_ENABLED_DEFAULT, 0, {}};
+
+static inline uint8_t keyBit(ConfigKey k) { return (uint8_t)(1u << k); }
+static const uint8_t ALL_KEYS = 0x3F; // 6 keys
+
+static Settings cur = DEFAULTS;    // values in use
+static Settings stored = DEFAULTS; // what is in flash (valid only for keys in storedKnown)
+static uint8_t storedKnown = ALL_KEYS;
+static uint8_t dirty = 0;          // keys changed since the last save
+static unsigned long lastChangeMs = 0;
+static unsigned long saveDelayMs = CONFIG_SAVE_DELAY_MS;
+static bool nvsOk = false;
+static Preferences prefs;
+static ConfigChangeCallback changeCallback = nullptr;
+
+// ---- Helpers ---------------------------------------------------------------------------------
+
+static void markChanged(ConfigKey key, ConfigSource src)
+{
+  dirty |= keyBit(key);
+  lastChangeMs = millis();
+  saveDelayMs = CONFIG_SAVE_DELAY_MS;
+  if (changeCallback != nullptr)
+  {
+    changeCallback(key, src);
+  }
+}
+
+// Converts deg C to 0.1 C with the validation rules of config_store.h.
+static ConfigStatus floatToDeci(float c, int32_t minDeci, int32_t maxDeci, ConfigSource src, int32_t* out)
+{
+  if (!isfinite(c))
+  {
+    return CONFIG_INVALID;
+  }
+  const float lo = minDeci / 10.0f;
+  const float hi = maxDeci / 10.0f;
+  const float tolerance = 0.001f; // float representation only; far below the 0.1 C wire unit
+  if (c < lo - tolerance || c > hi + tolerance)
+  {
+    if (src != CONFIG_SRC_LOCAL)
+    {
+      return CONFIG_OUT_OF_RANGE;
+    }
+    c = (c < lo) ? lo : hi;
+  }
+  int32_t d = (int32_t)lroundf(c * 10.0f);
+  if (d < minDeci)
+  {
+    d = minDeci;
+  }
+  else if (d > maxDeci)
+  {
+    d = maxDeci;
+  }
+  *out = d;
+  return CONFIG_OK;
+}
+
+static bool targetDeciInRange(int32_t d)
+{
+  return d >= CONFIG_TARGET_MIN_DECI_C && d <= CONFIG_TARGET_MAX_DECI_C;
+}
+
+static bool programEqual(const Settings& a, const Settings& b)
+{
+  if (a.progCount != b.progCount)
+  {
+    return false;
+  }
+  for (uint8_t i = 0; i < a.progCount; i++)
+  {
+    if (a.prog[i].targetDeciC != b.prog[i].targetDeciC || a.prog[i].holdS != b.prog[i].holdS)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool keyEqual(ConfigKey key, const Settings& a, const Settings& b)
+{
+  switch (key)
+  {
+  case CONFIG_KEY_TARGET: return a.targetDeci == b.targetDeci;
+  case CONFIG_KEY_MODE: return a.hot == b.hot;
+  case CONFIG_KEY_HYSTERESIS: return a.hystDeci == b.hystDeci;
+  case CONFIG_KEY_TIMER_DURATION: return a.durationS == b.durationS;
+  case CONFIG_KEY_TIMER_ENABLED: return a.timerEnabled == b.timerEnabled;
+  case CONFIG_KEY_PROGRAM: return programEqual(a, b);
+  }
+  return false;
+}
+
+static size_t packProgram(const Settings& s, uint8_t* buf)
+{
+  buf[0] = s.progCount;
+  size_t pos = 1;
+  for (uint8_t i = 0; i < s.progCount; i++)
+  {
+    uint16_t t = (uint16_t)s.prog[i].targetDeciC;
+    uint32_t h = s.prog[i].holdS;
+    buf[pos++] = (uint8_t)(t & 0xFF);
+    buf[pos++] = (uint8_t)(t >> 8);
+    buf[pos++] = (uint8_t)(h & 0xFF);
+    buf[pos++] = (uint8_t)((h >> 8) & 0xFF);
+    buf[pos++] = (uint8_t)((h >> 16) & 0xFF);
+    buf[pos++] = (uint8_t)((h >> 24) & 0xFF);
+  }
+  return pos;
+}
+
+// Returns true and fills s.prog/progCount only if the blob is fully valid.
+static bool unpackProgram(const uint8_t* buf, size_t len, Settings& s)
+{
+  if (len < 1)
+  {
+    return false;
+  }
+  uint8_t count = buf[0];
+  if (count < 1 || count > CONFIG_PROGRAM_MAX_STEPS || len != 1 + count * PROG_STEP_BYTES)
+  {
+    return false;
+  }
+  ProgramStep tmp[CONFIG_PROGRAM_MAX_STEPS];
+  size_t pos = 1;
+  for (uint8_t i = 0; i < count; i++)
+  {
+    int16_t t = (int16_t)((uint16_t)buf[pos] | ((uint16_t)buf[pos + 1] << 8));
+    uint32_t h = (uint32_t)buf[pos + 2] | ((uint32_t)buf[pos + 3] << 8) | ((uint32_t)buf[pos + 4] << 16) |
+                 ((uint32_t)buf[pos + 5] << 24);
+    pos += PROG_STEP_BYTES;
+    if (!targetDeciInRange(t) || h > CONFIG_PROGRAM_HOLD_MAX_S)
+    {
+      return false;
+    }
+    tmp[i].targetDeciC = t;
+    tmp[i].holdS = h;
+  }
+  s.progCount = count;
+  for (uint8_t i = 0; i < count; i++)
+  {
+    s.prog[i] = tmp[i];
+  }
+  return true;
+}
+
+// ---- Load ------------------------------------------------------------------------------------
+
+static char fallbackText[96];
+
+static void noteFallback(const char* name, const char* why)
+{
+  size_t used = strlen(fallbackText);
+  snprintf(fallbackText + used, sizeof(fallbackText) - used, "%s%s(%s)", used ? " " : "", name, why);
+}
+
+// Key result: present and valid => value taken. Missing => default, flash state known (absent).
+// Wrong type or out of range => default, flash state unknown and the key is rewritten on the
+// next save (repair).
+static void keyBad(ConfigKey key, const char* name)
+{
+  noteFallback(name, "bad");
+  storedKnown &= (uint8_t)~keyBit(key);
+  dirty |= keyBit(key);
+}
+
+static void loadAll()
+{
+  PreferenceType t;
+
+  t = prefs.getType(KEY_TARGET);
+  if (t == PT_INVALID) noteFallback(KEY_TARGET, "missing");
+  else if (t != PT_I16) keyBad(CONFIG_KEY_TARGET, KEY_TARGET);
+  else
+  {
+    int16_t v = prefs.getShort(KEY_TARGET, CONFIG_TARGET_DEFAULT_DECI_C);
+    if (targetDeciInRange(v)) cur.targetDeci = v;
+    else keyBad(CONFIG_KEY_TARGET, KEY_TARGET);
+  }
+
+  t = prefs.getType(KEY_HOT);
+  if (t == PT_INVALID) noteFallback(KEY_HOT, "missing");
+  else if (t != PT_U8) keyBad(CONFIG_KEY_MODE, KEY_HOT);
+  else
+  {
+    uint8_t v = prefs.getUChar(KEY_HOT, CONFIG_MODE_HOT_DEFAULT ? 1 : 0);
+    if (v <= 1) cur.hot = (v == 1);
+    else keyBad(CONFIG_KEY_MODE, KEY_HOT);
+  }
+
+  t = prefs.getType(KEY_HYST);
+  if (t == PT_INVALID) noteFallback(KEY_HYST, "missing");
+  else if (t != PT_U16) keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST);
+  else
+  {
+    uint16_t v = prefs.getUShort(KEY_HYST, CONFIG_HYSTERESIS_DEFAULT_DECI_C);
+    if (v >= CONFIG_HYSTERESIS_MIN_DECI_C && v <= CONFIG_HYSTERESIS_MAX_DECI_C) cur.hystDeci = v;
+    else keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST);
+  }
+
+  t = prefs.getType(KEY_TDUR);
+  if (t == PT_INVALID) noteFallback(KEY_TDUR, "missing");
+  else if (t != PT_U32) keyBad(CONFIG_KEY_TIMER_DURATION, KEY_TDUR);
+  else
+  {
+    uint32_t v = prefs.getUInt(KEY_TDUR, CONFIG_TIMER_DURATION_DEFAULT_S);
+    if (v <= CONFIG_TIMER_DURATION_MAX_S) cur.durationS = v;
+    else keyBad(CONFIG_KEY_TIMER_DURATION, KEY_TDUR);
+  }
+
+  t = prefs.getType(KEY_TEN);
+  if (t == PT_INVALID) noteFallback(KEY_TEN, "missing");
+  else if (t != PT_U8) keyBad(CONFIG_KEY_TIMER_ENABLED, KEY_TEN);
+  else
+  {
+    uint8_t v = prefs.getUChar(KEY_TEN, CONFIG_TIMER_ENABLED_DEFAULT ? 1 : 0);
+    if (v <= 1) cur.timerEnabled = (v == 1);
+    else keyBad(CONFIG_KEY_TIMER_ENABLED, KEY_TEN);
+  }
+
+  // Absent program key = no program (the normal case), not reported as a fallback.
+  t = prefs.getType(KEY_PROG);
+  if (t != PT_INVALID)
+  {
+    bool ok = false;
+    if (t == PT_BLOB)
+    {
+      size_t len = prefs.getBytesLength(KEY_PROG);
+      uint8_t buf[PROG_BLOB_MAX];
+      if (len >= 1 && len <= PROG_BLOB_MAX && prefs.getBytes(KEY_PROG, buf, sizeof(buf)) == len)
+      {
+        ok = unpackProgram(buf, len, cur);
+      }
+    }
+    if (!ok)
+    {
+      cur.progCount = 0;
+      keyBad(CONFIG_KEY_PROGRAM, KEY_PROG);
+    }
+  }
+
+  // Flash content for the keys that are known (valid or absent = default).
+  stored = cur;
+}
+
+static void printSummary(const char* state)
+{
+  Serial.printf("config: %s; target %.1f C, %s, hyst %.1f C, timer %lu s %s, program %u steps; defaults for: %s\n",
+                state, configGetTargetTemp(), cur.hot ? "HOT" : "COLD", configGetHysteresisC(),
+                (unsigned long)cur.durationS, cur.timerEnabled ? "ON" : "OFF", (unsigned)cur.progCount,
+                fallbackText[0] ? fallbackText : "none");
+}
+
+void configInit()
+{
+  cur = DEFAULTS;
+  stored = DEFAULTS;
+  storedKnown = ALL_KEYS;
+  dirty = 0;
+  fallbackText[0] = '\0';
+
+  nvsOk = prefs.begin(NVS_NAMESPACE, false);
+  if (!nvsOk)
+  {
+    noteFallback("all", "NVS open failed");
+    printSummary("NVS ERROR, changes are NOT saved");
+    return;
+  }
+
+  PreferenceType vt = prefs.getType(KEY_SCHEMA);
+  if (vt != PT_U8 || prefs.getUChar(KEY_SCHEMA, 0) != CONFIG_SCHEMA_VERSION)
+  {
+    // First boot (no version) or another schema: erase the namespace so no key with an old
+    // meaning is ever loaded, then write the version (one flash write, only in this case).
+    noteFallback("all", vt == PT_INVALID ? "no saved data" : "schema mismatch");
+    prefs.clear();
+    if (prefs.putUChar(KEY_SCHEMA, CONFIG_SCHEMA_VERSION) != 1)
+    {
+      nvsOk = false;
+      printSummary("NVS ERROR (schema write failed), changes are NOT saved");
+      return;
+    }
+    printSummary("NVS initialised");
+    return;
+  }
+
+  loadAll();
+  printSummary(fallbackText[0] ? "NVS loaded WITH FALLBACKS" : "NVS loaded");
+  if (dirty)
+  {
+    lastChangeMs = millis(); // repair the bad keys with the normal deferred save
+    saveDelayMs = CONFIG_SAVE_DELAY_MS;
+  }
+}
+
+// ---- Save ------------------------------------------------------------------------------------
+
+static bool writeKey(ConfigKey key)
+{
+  switch (key)
+  {
+  case CONFIG_KEY_TARGET: return prefs.putShort(KEY_TARGET, cur.targetDeci) == 2;
+  case CONFIG_KEY_MODE: return prefs.putUChar(KEY_HOT, cur.hot ? 1 : 0) == 1;
+  case CONFIG_KEY_HYSTERESIS: return prefs.putUShort(KEY_HYST, cur.hystDeci) == 2;
+  case CONFIG_KEY_TIMER_DURATION: return prefs.putUInt(KEY_TDUR, cur.durationS) == 4;
+  case CONFIG_KEY_TIMER_ENABLED: return prefs.putUChar(KEY_TEN, cur.timerEnabled ? 1 : 0) == 1;
+  case CONFIG_KEY_PROGRAM:
+    if (cur.progCount == 0)
+    {
+      prefs.remove(KEY_PROG);           // returns false if the key was already absent
+      return !prefs.isKey(KEY_PROG);
+    }
+    else
+    {
+      uint8_t buf[PROG_BLOB_MAX];
+      size_t len = packProgram(cur, buf);
+      return prefs.putBytes(KEY_PROG, buf, len) == len;
+    }
+  }
+  return false;
+}
+
+void configUpdate()
+{
+  if (dirty == 0 || !nvsOk)
+  {
+    return;
+  }
+  if ((unsigned long)(millis() - lastChangeMs) < saveDelayMs)
+  {
+    return;
+  }
+
+  uint8_t failed = 0;
+  uint8_t written = 0;
+  for (uint8_t k = CONFIG_KEY_TARGET; k <= CONFIG_KEY_PROGRAM; k++)
+  {
+    ConfigKey key = (ConfigKey)k;
+    if (!(dirty & keyBit(key)))
+    {
+      continue;
+    }
+    if ((storedKnown & keyBit(key)) && keyEqual(key, cur, stored))
+    {
+      continue; // changed and changed back: flash already holds this value
+    }
+    if (writeKey(key))
+    {
+      written |= keyBit(key);
+      storedKnown |= keyBit(key);
+      switch (key)
+      {
+      case CONFIG_KEY_TARGET: stored.targetDeci = cur.targetDeci; break;
+      case CONFIG_KEY_MODE: stored.hot = cur.hot; break;
+      case CONFIG_KEY_HYSTERESIS: stored.hystDeci = cur.hystDeci; break;
+      case CONFIG_KEY_TIMER_DURATION: stored.durationS = cur.durationS; break;
+      case CONFIG_KEY_TIMER_ENABLED: stored.timerEnabled = cur.timerEnabled; break;
+      case CONFIG_KEY_PROGRAM:
+        stored.progCount = cur.progCount;
+        for (uint8_t i = 0; i < cur.progCount; i++) stored.prog[i] = cur.prog[i];
+        break;
+      }
+    }
+    else
+    {
+      failed |= keyBit(key);
+      storedKnown &= (uint8_t)~keyBit(key);
+    }
+  }
+
+  dirty = failed;
+  if (failed)
+  {
+    lastChangeMs = millis();
+    saveDelayMs = SAVE_RETRY_MS;
+    Serial.printf("config: NVS save FAILED (key mask 0x%02X), retry in %lu s\n", failed, SAVE_RETRY_MS / 1000UL);
+  }
+  else if (written)
+  {
+    Serial.printf("config: saved to NVS (key mask 0x%02X)\n", written);
+  }
+}
+
+// ---- Settings --------------------------------------------------------------------------------
 
 float configGetTargetTemp()
 {
-  return targetTemp;
+  return cur.targetDeci / 10.0f;
 }
 
-void configSetTargetTemp(float value)
+ConfigStatus configSetTargetTemp(float c, ConfigSource src)
 {
-  if (isnan(value))
+  int32_t d;
+  ConfigStatus st = floatToDeci(c, CONFIG_TARGET_MIN_DECI_C, CONFIG_TARGET_MAX_DECI_C, src, &d);
+  if (st != CONFIG_OK)
   {
-    return; // ASSUMPTION: an invalid number is ignored; Stage 2 reports it as a status code.
+    return st;
   }
-  if (value < CONFIG_TARGET_MIN_C)
+  if (d != cur.targetDeci)
   {
-    value = CONFIG_TARGET_MIN_C;
+    cur.targetDeci = (int16_t)d;
+    markChanged(CONFIG_KEY_TARGET, src);
   }
-  else if (value > CONFIG_TARGET_MAX_C)
-  {
-    value = CONFIG_TARGET_MAX_C;
-  }
-  targetTemp = value;
-}
-
-float configGetHysteresisC()
-{
-  return CONFIG_HYSTERESIS_DEFAULT_C;
+  return CONFIG_OK;
 }
 
 bool configGetIsHot()
 {
-  return isHot;
+  return cur.hot;
 }
 
-void configSetIsHot(bool hot)
+ConfigStatus configSetIsHot(bool hot, ConfigSource src)
 {
-  isHot = hot;
+  if (hot != cur.hot)
+  {
+    cur.hot = hot;
+    markChanged(CONFIG_KEY_MODE, src);
+  }
+  return CONFIG_OK;
+}
+
+float configGetHysteresisC()
+{
+  return cur.hystDeci / 10.0f;
+}
+
+ConfigStatus configSetHysteresisC(float c, ConfigSource src)
+{
+  int32_t d;
+  ConfigStatus st = floatToDeci(c, CONFIG_HYSTERESIS_MIN_DECI_C, CONFIG_HYSTERESIS_MAX_DECI_C, src, &d);
+  if (st != CONFIG_OK)
+  {
+    return st;
+  }
+  if (d != cur.hystDeci)
+  {
+    cur.hystDeci = (uint16_t)d;
+    markChanged(CONFIG_KEY_HYSTERESIS, src);
+  }
+  return CONFIG_OK;
+}
+
+uint32_t configGetTimerDurationS()
+{
+  return cur.durationS;
+}
+
+ConfigStatus configSetTimerDurationS(uint32_t s, ConfigSource src)
+{
+  if (s > CONFIG_TIMER_DURATION_MAX_S)
+  {
+    if (src != CONFIG_SRC_LOCAL)
+    {
+      return CONFIG_OUT_OF_RANGE;
+    }
+    s = CONFIG_TIMER_DURATION_MAX_S;
+  }
+  if (s != cur.durationS)
+  {
+    cur.durationS = s;
+    markChanged(CONFIG_KEY_TIMER_DURATION, src);
+  }
+  return CONFIG_OK;
+}
+
+bool configGetTimerEnabled()
+{
+  return cur.timerEnabled;
+}
+
+ConfigStatus configSetTimerEnabled(bool on, ConfigSource src)
+{
+  if (on != cur.timerEnabled)
+  {
+    cur.timerEnabled = on;
+    markChanged(CONFIG_KEY_TIMER_ENABLED, src);
+  }
+  return CONFIG_OK;
+}
+
+void configResetDefaults(ConfigSource src)
+{
+  configSetTargetTemp(CONFIG_TARGET_DEFAULT_C, src);
+  configSetIsHot(CONFIG_MODE_HOT_DEFAULT, src);
+  configSetHysteresisC(CONFIG_HYSTERESIS_DEFAULT_C, src);
+  configSetTimerDurationS(CONFIG_TIMER_DURATION_DEFAULT_S, src);
+  configSetTimerEnabled(CONFIG_TIMER_ENABLED_DEFAULT, src);
+  configClearProgram(src);
+}
+
+void configSetChangeCallback(ConfigChangeCallback cb)
+{
+  changeCallback = cb;
+}
+
+// ---- Program ---------------------------------------------------------------------------------
+
+ConfigStatus configSetProgram(const ProgramStep* steps, uint8_t count, ConfigSource src)
+{
+  if (steps == nullptr || count < 1 || count > CONFIG_PROGRAM_MAX_STEPS)
+  {
+    return CONFIG_INVALID;
+  }
+  for (uint8_t i = 0; i < count; i++)
+  {
+    if (!targetDeciInRange(steps[i].targetDeciC) || steps[i].holdS > CONFIG_PROGRAM_HOLD_MAX_S)
+    {
+      return CONFIG_OUT_OF_RANGE;
+    }
+  }
+  Settings next = cur;
+  next.progCount = count;
+  for (uint8_t i = 0; i < count; i++)
+  {
+    next.prog[i] = steps[i];
+  }
+  if (!programEqual(next, cur))
+  {
+    cur.progCount = count;
+    for (uint8_t i = 0; i < count; i++)
+    {
+      cur.prog[i] = steps[i];
+    }
+    markChanged(CONFIG_KEY_PROGRAM, src);
+  }
+  return CONFIG_OK;
+}
+
+uint8_t configGetProgram(ProgramStep* out, uint8_t maxSteps)
+{
+  if (out != nullptr)
+  {
+    uint8_t n = (cur.progCount < maxSteps) ? cur.progCount : maxSteps;
+    for (uint8_t i = 0; i < n; i++)
+    {
+      out[i] = cur.prog[i];
+    }
+  }
+  return cur.progCount;
+}
+
+void configClearProgram(ConfigSource src)
+{
+  if (cur.progCount != 0)
+  {
+    cur.progCount = 0;
+    markChanged(CONFIG_KEY_PROGRAM, src);
+  }
 }

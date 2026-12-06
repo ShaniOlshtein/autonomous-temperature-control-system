@@ -106,6 +106,27 @@ Setup: NO heater, NO appliance, nothing on COM/NO/NC. Module VCC 5V, GND, IN1 GP
 19. Watchdog: only confirm the "Watchdog armed" line (not testable with this firmware).
 20. Over-temperature 105 °C: NOT bench-testable; do NOT heat a sensor above 100 °C.
 
+## Stage 2 — settings in NVS, timer duration vs remaining, program runner (feat/stage2-config, qa-safety APPROVED 2026-12-06)
+Setup as Stage 1 (NO heater/appliance, LED/voltmeter on IN1, Serial 115200). Settings survive uploads (Erase Flash disabled).
+1. First boot: one line "config: NVS initialised; target 65.0 C, HOT, hyst 0.5 C, timer 230 s OFF, program 0 steps; defaults for: all(no saved data)". Relay OFF.
+2. RST without changes: "NVS loaded WITH FALLBACKS ... (missing)" is expected until each setting was changed once.
+3. Target to 72 (SW3): one "config: saved to NVS (key mask 0x01)" about 5 s later; long hold = one save after release; no saves when idle (2 min).
+4. 72 -> 73 -> 72 within 5 s: no save line.
+5. Power cycle: 72 restored, relay OFF, stopped.
+6. Power cycle within 2 s of a change: previous value comes back (5 s delay, expected).
+7. HOT -> COLD saved (0x02), restored after power cycle; START in COLD: relay never ON, ch2 OFF. Back to HOT.
+8. Timer ON + 01:00: saved; power cycle: timer ON 01:00, cooking STOPPED, relay OFF.
+9. Remaining not saved: START at 01:00, RST at about 00:40: back stopped showing 01:00; no saves while counting.
+10. Edits while cooking: duration 02:00, START, SW3 once at about 01:50 => remaining +1 s; after STOP shows 02:01. SW2 down to 00:00 => "Timer finished", relay OFF at once.
+11. After a finish/STOP the field shows the duration again (accept or report).
+12. Timer ON at 00:00 saved, power cycle, START: stops at once.
+13. Limits: target stops at 100 and 0; timer stays at 00:00; restored after power cycle.
+14. Save while relay ON (change timer duration): relay unchanged, no reboot/panic, screen smooth.
+15. STATUS line shows progRunning=0 progFinished=0.
+16. Stage 1 regression items 1, 2, 6, 7, 8, 9, 13, 14, 15, 17 with restored settings.
+17. 15 min run with a few saves: no reboot, ON/OFF >= 30 s apart.
+Not testable yet: programs (Stage 3 BLE), reset to defaults, hysteresis change, corrupt NVS, over-temperature, real watchdog trip.
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).

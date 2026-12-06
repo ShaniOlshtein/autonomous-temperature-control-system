@@ -59,7 +59,7 @@ constexpr unsigned SAFETY_WATCHDOG_TIMEOUT_S = 5;
 // ASSUMED (decision 44) — human approval required before a heater is connected
 constexpr bool SAFETY_DRY_RUN = false;
 
-// ---- Status bits (docs/ble_spec.md "Status bits"; bit 8 is new, see safetyGetStatusBits())
+// ---- Status bits (docs/ble_spec.md "Status bits"; bits 8-10 are new, see safetyGetStatusBits())
 constexpr uint16_t SAFETY_STATUS_SENSOR1_FAULT   = 1u << 0;
 constexpr uint16_t SAFETY_STATUS_SENSOR2_FAULT   = 1u << 1;
 constexpr uint16_t SAFETY_STATUS_SENSORS_DISAGREE = 1u << 2;
@@ -69,6 +69,8 @@ constexpr uint16_t SAFETY_STATUS_COOLER_ON       = 1u << 5;  // always 0 (no coo
 constexpr uint16_t SAFETY_STATUS_RUNNING         = 1u << 6;  // cooking active
 constexpr uint16_t SAFETY_STATUS_TIMER_FINISHED  = 1u << 7;
 constexpr uint16_t SAFETY_STATUS_SENSOR_STALE    = 1u << 8;  // new: no fully valid reading for SAFETY_SENSOR_STALE_MS
+constexpr uint16_t SAFETY_STATUS_PROGRAM_RUNNING = 1u << 9;  // new (Stage 2): programIsRunning()
+constexpr uint16_t SAFETY_STATUS_PROGRAM_FINISHED = 1u << 10; // new (Stage 2): programIsFinished()
 
 // FIRST call in setup(): drives BOTH relay pins to RELAY_INACTIVE_LEVEL, configures them as
 // outputs and drives them inactive again. Starts the minimum-OFF time from boot. Prints nothing.
@@ -91,5 +93,6 @@ bool safetyIsHeaterOn();
 // True while the over-temperature lockout is latched.
 bool safetyIsOverTempLockout();
 
-// Status bitmask (SAFETY_STATUS_* above). Bits 0-7 match docs/ble_spec.md; bit 8 = sensor stale.
+// Status bitmask (SAFETY_STATUS_* above). Bits 0-7 match docs/ble_spec.md; bit 8 = sensor stale;
+// bit 9 = program running; bit 10 = program finished.
 uint16_t safetyGetStatusBits();

@@ -2,6 +2,7 @@
 // HEAT control with hysteresis (decision 45). Owner: control-logic.
 // The thermostat only REQUESTS a heater state; safety.* decides and drives the relay.
 // Settings (target, hysteresis, HOT/COLD) are read from config_store on every tick.
+// While a program runs (program.*), the target is the current step's target (decision 50).
 
 enum ThermostatRequest
 {
@@ -13,7 +14,7 @@ enum ThermostatRequest
                       // Safety respects SAFETY_MIN_OFF_MS and the hard limit.
 };
 
-// Called every loop() pass after sensorsUpdate() and timerUpdate(), before safetyUpdate().
+// Called every loop() pass after sensorsUpdate(), timerUpdate() and programUpdate(), before safetyUpdate().
 // Request ON when cooking is active, mode is HOT, sensors are OK and avg <= target - hysteresis;
 // request OFF when avg >= target; between the two, keep the previous request.
 void thermostatUpdate();

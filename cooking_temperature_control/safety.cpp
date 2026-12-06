@@ -10,6 +10,7 @@
 #include "sensors.h"
 #include "thermostat.h"
 #include "timer.h"
+#include "program.h"
 
 // The watchdog timeout is the core's TWDT configuration (core 3.3.11 sdkconfig); the sketch does
 // not change it. These checks stop the build if the core's configuration ever differs.
@@ -173,7 +174,7 @@ void safetyUpdate()
   {
     lastPrintedStatus = status;
     Serial.printf("STATUS 0x%03X: s1Fault=%d s2Fault=%d disagree=%d stale=%d lockout=%d heater=%d "
-                  "running=%d timerFinished=%d request=%s\n",
+                  "running=%d timerFinished=%d progRunning=%d progFinished=%d request=%s\n",
                   status,
                   (status & SAFETY_STATUS_SENSOR1_FAULT) ? 1 : 0,
                   (status & SAFETY_STATUS_SENSOR2_FAULT) ? 1 : 0,
@@ -183,6 +184,8 @@ void safetyUpdate()
                   (status & SAFETY_STATUS_HEATER_ON) ? 1 : 0,
                   (status & SAFETY_STATUS_RUNNING) ? 1 : 0,
                   (status & SAFETY_STATUS_TIMER_FINISHED) ? 1 : 0,
+                  (status & SAFETY_STATUS_PROGRAM_RUNNING) ? 1 : 0,
+                  (status & SAFETY_STATUS_PROGRAM_FINISHED) ? 1 : 0,
                   requestName(request));
   }
 }
@@ -235,6 +238,14 @@ uint16_t safetyGetStatusBits()
   if (sensorsIsStale())
   {
     bits |= SAFETY_STATUS_SENSOR_STALE;
+  }
+  if (programIsRunning())
+  {
+    bits |= SAFETY_STATUS_PROGRAM_RUNNING;
+  }
+  if (programIsFinished())
+  {
+    bits |= SAFETY_STATUS_PROGRAM_FINISHED;
   }
   return bits;
 }
