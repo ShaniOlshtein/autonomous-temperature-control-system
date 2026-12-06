@@ -5,9 +5,10 @@
 // Modules (owner):
 //   pins.h          - GPIO assignments (hardware-pins)
 //   safety.*        - relay driver, hard limits, lockout, watchdog (control-logic)
-//   config_store.*  - settings: target temperature, hysteresis, HOT/COLD (config-store)
+//   config_store.*  - settings (target, HOT/COLD, hysteresis, timer duration/enabled, program), NVS (config-store)
 //   sensors.*       - DS18B20 non-blocking reads by address, fault detection (control-logic)
-//   timer.*         - cooking state and countdown (control-logic)
+//   timer.*         - cooking state and countdown (remaining time; runtime only) (control-logic)
+//   program.*       - runs the stored program (step targets and holds) (control-logic)
 //   thermostat.*    - HEAT hysteresis control, requests the heater state (control-logic)
 //   display_ui.*    - TFT, sprites, rendering (display-ui)
 //   input.*         - ADKeyboard buttons (display-ui)
@@ -16,10 +17,12 @@
 // safetyEnableWatchdog() armed it (core 3.3.11 main.cpp), so loop() does not call feedLoopWDT().
 
 #include "safety.h"
+#include "config_store.h"
 #include "display_ui.h"
 #include "input.h"
 #include "sensors.h"
 #include "timer.h"
+#include "program.h"
 #include "thermostat.h"
 
 void setup()
@@ -27,6 +30,7 @@ void setup()
   safetyInit();              // FIRST: both relay pins inactive before anything else
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // G3: never block loop() on USB-CDC writes when no host reads the port (decision 37)
+  configInit();              // settings from NVS before any reader (decision 50)
   displayUiBacklightOn();
   inputInit();
   sensorsInit();
@@ -37,9 +41,11 @@ void setup()
 void loop()
 {
   inputUpdate();
+  configUpdate();            // deferred NVS save (CONFIG_SAVE_DELAY_MS after the last change)
   displayUiUpdateBlink();
   sensorsUpdate();
   timerUpdate();
+  programUpdate();           // after the timer, before the thermostat (uses the step target)
   thermostatUpdate();
   safetyUpdate();            // applies the relay outputs
   displayUiRedrawIfNeeded();
