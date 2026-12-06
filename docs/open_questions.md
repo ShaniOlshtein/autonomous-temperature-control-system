@@ -2,17 +2,16 @@
 
 Answered questions move to `docs/decisions.md`. The Lead keeps this file current.
 
-## A. Needed before Stage 1 (relay + control)
-1. **Relay module**: model, trigger voltage (3.3V or 5V logic), active-HIGH or active-LOW, mechanical relay or SSR, rated current.
-2. **Heater**: type, power (W), voltage (230V?), switched directly or through a contactor.
-3. **Cooling**: is there a cooling output at all? What is it (compressor, pump/glycol valve, Peltier, fan)? One relay or two? What does HOT/COLD mean physically?
-4. **Hard limits (decision 8)**: hard maximum temperature, hard minimum temperature if there is cooling, and the minimum relay on/off time.
-5. **Ranges and defaults — approve or change.** PROPOSED: target 0–100.0 °C, hysteresis 0.2–10.0 °C with default 0.5 °C, timer duration 0–359999 s. Current code defaults: target 65 °C, timer 230 s, mode HOT.
-6. **Two sensors**: average (current behavior) or redundancy? Maximum allowed difference before declaring a fault? Where is each probe placed (in the liquid or on the pot wall)?
-7. **Timer semantics**: what happens when it reaches 0 (stop heating, beep, keep holding temperature)? Does it start counting on START or only when the target is reached?
-8. **Behavior after boot or power loss**: stay stopped (recommended) or resume the previous run? The current code boots with cooking inactive and the timer OFF (see E12).
-9. **Relay pins**: confirm that GPIO10 (heater) and GPIO11 (cooler) are reachable on your header.
-10. **Thermal behavior** (°C per minute heating/cooling): can be measured later, needed for overshoot tuning.
+## A. Stage 1 (relay + control) — updated 2026-12-06
+Answered by the human (decision 42): relay module, active level HIGH (jumper H), channel 1 = heater COM/NO on GPIO10, channel 2 (GPIO11) unused; GPIO10/11 are on the header (official schematic, docs/hardware.md).
+Filled with ASSUMED defaults (decisions 44-46); the human confirms them explicitly before any heater is connected:
+1. **Appliance details (still open, human will send)**: power (W), current, its own thermostat, does it heat as soon as it is plugged in. Needed before the heater approval, not for bench tests.
+2. **Cooling**: none for now (channel 2 stays OFF). Ask again only if the human wants cooling.
+3. **Hard limits**: ASSUMED 105 °C max, 30 s min ON / 30 s min OFF (decision 44) — human approval required before a heater is connected.
+4. **Ranges, sensors, timer, boot**: ASSUMED in decisions 45-46 (A5-A8).
+5. **5V supply for the relay module**: recommendation in docs/hardware.md (separate 5V >= 1 A supply with common GND for the final build). Human to decide before the final build.
+6. **Relay module details** (non-blocking for the no-load bench test): does the board have a flyback diode per coil, a driver transistor after the opto, a JD-VCC jumper? Add 10 kOhm pull-downs on IN1/IN2 (recommended)? Human checks the board.
+7. **Thermal behavior** (°C per minute): measure later, needed for overshoot tuning.
 
 ## B. Needed for BLE (Stage 3)
 12. **Security**: pairing method (proposal: LE Secure Connections with a passkey shown on the screen) and bonded-only writes.

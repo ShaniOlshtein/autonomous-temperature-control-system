@@ -1,9 +1,10 @@
 // config_store.cpp
-// Stage 0 thin holder, owner config-store. Behavior copied unchanged from the
-// original sketch (decision 15): same defaults, same clamp at 0, no upper limit.
+// Thin settings holder, owner config-store. Stage 1: target clamped to the range in
+// config_store.h (decision 45); hysteresis is a fixed default until Stage 2.
 #include "config_store.h"
+#include <math.h>
 
-static float targetTemp = 65.0;
+static float targetTemp = CONFIG_TARGET_DEFAULT_C;
 static bool isHot = true;
 
 float configGetTargetTemp()
@@ -13,11 +14,24 @@ float configGetTargetTemp()
 
 void configSetTargetTemp(float value)
 {
-  targetTemp = value;
-  if (targetTemp < 0)
+  if (isnan(value))
   {
-    targetTemp = 0;
+    return; // ASSUMPTION: an invalid number is ignored; Stage 2 reports it as a status code.
   }
+  if (value < CONFIG_TARGET_MIN_C)
+  {
+    value = CONFIG_TARGET_MIN_C;
+  }
+  else if (value > CONFIG_TARGET_MAX_C)
+  {
+    value = CONFIG_TARGET_MAX_C;
+  }
+  targetTemp = value;
+}
+
+float configGetHysteresisC()
+{
+  return CONFIG_HYSTERESIS_DEFAULT_C;
 }
 
 bool configGetIsHot()

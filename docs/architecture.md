@@ -30,7 +30,11 @@ All module files (`.ino`, `.cpp`, `.h`) live in the sketch folder `cooking_tempe
 - Range validation: only in `config_store` setters (they return a status code). Hard limits: constants in `safety.h`; `config_store` clamps to them but never defines them. Both layers protect independently.
 - Setting vs state: the timer **duration** is a setting; the **remaining time** is runtime state in `timer.*`. Only the duration is saved to flash.
 - Conflict rule: last write wins (`config_store`); local changes are notified to BLE.
-- Init order in `setup()`: safety/relays OFF first, then config, sensors, timer, display, input, BLE.
+- Init order in `setup()` (Stage 1): `safetyInit()` first (both relay pins preset with `gpio_set_level` to `RELAY_INACTIVE_LEVEL`, then `pinMode`), Serial, display backlight, input, sensors, display, and `safetyEnableWatchdog()` last.
+- Loop order (Stage 1): input, display blink, sensors, timer, thermostat, safety, display redraw, display render.
+- The thermostat only returns a request (`THERMOSTAT_OFF_NOW` / `THERMOSTAT_OFF` / `THERMOSTAT_ON`); `safety` decides and is the only module that writes relay pins. OFF_NOW (fault, lockout, stop, timer finished, COLD) is immediate; a hysteresis OFF waits for `SAFETY_MIN_ON_MS`; ON waits for `SAFETY_MIN_OFF_MS`.
+- Watchdog: core task watchdog (`enableLoopWDT()`), 5 s, panic and reboot; the core feeds it before every `loop()`. If arming fails the heater stays locked OFF.
+- Status bits: `safetyGetStatusBits()` (bits per `docs/ble_spec.md`, plus bit 8 = sensor stale).
 - Tasks: the control loop is highest priority and never blocks; BLE runs in its own task (NimBLE); UI refresh runs in the main loop.
 - Pins come only from `pins.h`.
 
