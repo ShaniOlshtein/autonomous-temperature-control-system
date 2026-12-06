@@ -194,3 +194,11 @@ Entry format:
 - Result: Compiled, exit code 0: "Sketch uses 365322 bytes (27%) ... Maximum is 1310720 bytes." "Global variables use 28360 bytes (8%) ... Maximum is 327680 bytes." No errors/warnings. qa-safety APPROVED FOR COMPILE AND BENCH TEST (non-blocking: stale "Stage 0" header comment in input.cpp). Upload COM13 (human approved) exit code 0, hash verified
 - Verified / Assumed / Unknown: Verified: compile/upload output. Unknown: bench test (human)
 - Open items: human bench test; then commit + push; G1, G2, G4; F1-F4
+
+## 2026-12-06 — Stage 1: relay control, hysteresis, fail-safe (feat/stage1-control, decisions 39-49)
+- Requested by: human (autonomous run through Stage 4, decision 39)
+- Delegated to: git-release (develop + feat/stage1-control from 70e2d44), hardware-pins (pins.h relay block, hardware.md relay/5V/boot/mains sections), config-store (target 0-100 clamp, hysteresis 0.5 getter), control-logic (safety.*, thermostat.*, sensors by ROM + validation, timer E3/E4, watchdog, .ino), display-ui (cooking colour follows timer stop), build-runner (compile x2), qa-safety (review)
+- Files changed: cooking_temperature_control/{safety.h,safety.cpp,thermostat.h,thermostat.cpp (new), pins.h, sensors.*, timer.*, config_store.*, display_ui.*, cooking_temperature_control.ino}, tools/build.ps1 (Setup206 guard ignores CRLF), docs/{decisions,open_questions,hardware,architecture,test_plan,worklog}.md
+- Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 368614 bytes (28%) ... Maximum is 1310720 bytes." "Global variables use 28416 bytes (8%) ... Maximum is 327680 bytes." No errors, no project-file warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (notes N1 ble_spec bit 8, N2 E1 quirk, N4 timer range Stage 2, N6 watchdog not bench-testable, N7 over-temp not bench-testable)
+- Verified / Assumed / Unknown: Verified: compile output; GPIO10/11 on header (official schematic). Assumed: safety values (decision 44), control/sensor rules (45-46). Unknown: relay behaviour at boot/reset, 3.3 V drive margin (human bench test, not done)
+- Open items: batched upload + bench test (test_plan Stage 1); merge into develop after commit

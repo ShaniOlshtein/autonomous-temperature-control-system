@@ -27,6 +27,8 @@ static TFT_eSprite sprCurrent = TFT_eSprite(&tft);
 // 3. Display state
 static uint16_t uiBackgroundColor = TFT_BLACK;
 static bool uiNeedsRedraw = false;
+// Cooking state last applied to uiBackgroundColor (boot: stopped, black background).
+static bool appliedCookingActive = false;
 static SelectionField selectedField = TIMER_POWER;
 static bool selectedFieldVisible = true;
 static unsigned long lastBlinkMillis = 0;
@@ -140,6 +142,14 @@ void displayUiUpdateBlink()
 
 void displayUiRedrawIfNeeded()
 {
+  // E4: timer.* can stop cooking by itself (timer reached 0). Apply the same colour change as
+  // a button STOP/START. When input.cpp already applied it, the states match and nothing extra happens.
+  bool cookingActive = timerIsCookingActive();
+  if (cookingActive != appliedCookingActive)
+  {
+    displayUiSetCookingColor(cookingActive);
+  }
+
   if (uiNeedsRedraw)
   {
     drawStaticUI();
@@ -164,6 +174,7 @@ void displayUiRender()
 void displayUiSetCookingColor(bool active)
 {
   uiBackgroundColor = active ? TFT_DARKGREEN : TFT_BLACK;
+  appliedCookingActive = active;
   uiNeedsRedraw = true;
 }
 

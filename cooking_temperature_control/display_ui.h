@@ -21,7 +21,9 @@ void displayUiInit();
 // Toggles the visibility of the selected field every SELECTION_BLINK_MS (was updateSelectionBlink).
 void displayUiUpdateBlink();
 
-// Redraws the static grid and headers if a redraw was requested, then clears the request.
+// First syncs the background colour with timerIsCookingActive() (calls displayUiSetCookingColor()
+// only if the cooking state changed without a button, e.g. the timer reached 0; E4).
+// Then redraws the static grid and headers if a redraw was requested, and clears the request.
 void displayUiRedrawIfNeeded();
 
 // Builds the mm:ss string and renders the timer, target and current columns (reads module getters).

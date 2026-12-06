@@ -83,6 +83,29 @@ From qa-safety, 2026-11-22 (APPROVED FOR COMPILE AND BENCH TEST). Heater disconn
 9. Serial Monitor open and closed: no stall (decision 37 regression).
 10. Power cycle: back to step 1.
 
+## Stage 1 — relay control, hysteresis, fail-safe (feat/stage1-control, qa-safety APPROVED 2026-12-06)
+Setup: NO heater, NO appliance, nothing on COM/NO/NC. Module VCC 5V, GND, IN1 GPIO10, IN2 GPIO11, jumper H. V1 = voltmeter IN1-GND, V2 = IN2-GND, continuity meter across ch1 COM-NO. Both DS18B20 connected. Serial 115200.
+1. Power-up: no click, no LED flash, V1/V2 about 0 V, COM-NO open. Serial: "OneWire devices found: 2", two address lines, "Watchdog armed: loop task, 5 s ...", STATUS with heater=0.
+2. RST button x5 (also while relay ON): relay OFF at once and stays OFF through reboot; cooking stopped.
+3. BOOT download mode (hold BOOT, tap RST, release BOOT): relay OFF >= 30 s; RST back: still OFF.
+4. During the upload: no click, V1 about 0 V.
+5. Channel 2: V2 about 0 V, LED dark, never clicks, in every test.
+6. Sensor 2 unplugged at boot: "NOT FOUND", ERR on screen, START never switches ON (wait 60 s); replug without reboot stays fault; reboot OK.
+7. Heating ON: target = room + 5 °C, HOT, timer OFF, START. After >= 30 s from boot: relay CLICKS, LED on, V1 about 3.3 V, COM-NO closed, "HEATER ON". LED without click => stop and report (GPIO drive margin).
+8. Unplug sensor 1 while ON: OFF within 2-3 s (not 30 s), "HEATER OFF (fault/limit)", ERR. Replug: ON only >= 30 s after the OFF.
+9. Both unplugged: OFF at once; stale=1 after about 10 s.
+10. Warm only sensor 1 (hand / warm water) > 5 °C above sensor 2: DISAGREE, OFF at once, ERR; clears at <= 5 °C.
+11. Hysteresis: target = room + 2 °C; warm both together above target: OFF (not before 30 s after ON); cool: ON again only at <= target - 0.5 and >= 30 s after OFF.
+12. Min OFF: time from "HEATER OFF" to next "HEATER ON" >= 30 s.
+13. STOP (hold SW5 >= 1.2 s) is immediate even < 30 s after ON. Note if holding SW5 while stopped briefly clicks ON (known quirk E1, fix in Stage 4).
+14. COLD mode while ON: OFF at once, channel 2 stays OFF. Back to HOT: ON after min OFF and below target - hysteresis.
+15. Timer 00:20, START: at 00:00 "Timer finished: cooking stopped", OFF at once, background black. Timer ON at 00:00 then START: stops at once.
+16. Timer switched ON while cooking: first decrement about 1 s later (E3).
+17. Power cycle while ON: comes up OFF, stopped, no click.
+18. 15 min run near room temperature: no reboot, every ON/OFF >= 30 s apart, screen updates.
+19. Watchdog: only confirm the "Watchdog armed" line (not testable with this firmware).
+20. Over-temperature 105 °C: NOT bench-testable; do NOT heat a sensor above 100 °C.
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).

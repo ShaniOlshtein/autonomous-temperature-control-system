@@ -1,6 +1,6 @@
 # Hardware reference (source of truth for pins)
 
-Sources: official LilyGO repo `Xinyuan-LilyGO/T-Display-S3` (`examples/*/pin_config.h`, `image/T-DISPLAY-S3.jpg`, `platformio.ini`, README) and TFT_eSPI `User_Setups/Setup206_LilyGo_T_Display_S3.h`.
+Sources: official LilyGO repo `Xinyuan-LilyGO/T-Display-S3` (`examples/*/pin_config.h`, `image/T-DISPLAY-S3.jpg`, `platformio.ini`, README, `schematic/T_Display_S3.pdf` dated 4/29/2024) and TFT_eSPI `User_Setups/Setup206_LilyGo_T_Display_S3.h`.
 Rows marked **(general ESP32-S3 knowledge)** are NOT from the LilyGO files: verify them against the Espressif datasheet before relying on them. Anything not listed here is unknown.
 
 ## Board
@@ -29,8 +29,8 @@ Rows marked **(general ESP32-S3 knowledge)** are NOT from the LilyGO files: veri
 | 1 | ADC1_CH0, touch1 | free |
 | 2 | ADC1_CH1, touch2 | **used**: ADKeyboard OUT (`ADKEY_OUT_PIN`) |
 | 3 | ADC1_CH2, touch3. ESP32-S3 strapping pin (JTAG source) — general knowledge | **used**: DS18B20 OneWire (`TEMP_SENSOR_PIN`). Works with the 4.7k pull-up in practice; verify against the ESP32-S3 datasheet |
-| 10 | ADC1_CH9, SPI_CS, touch10 | free — proposed `RELAY_HEATER_PIN` |
-| 11 | ADC2_CH0, SPI_D, touch11 | free — proposed `RELAY_COOLER_PIN` |
+| 10 | ADC1_CH9, SPI_CS, touch10. On the header per the official schematic (see "Relay module") | **used**: relay module IN1, channel 1 = heater (`RELAY_HEATER_PIN`), CONFIRMED (decision 42) |
+| 11 | ADC2_CH0, SPI_D, touch11. On the header per the official schematic (see "Relay module") | **used**: relay module IN2, channel 2, UNUSED output, always inactive (`RELAY_COOLER_PIN`), CONFIRMED (decision 42) |
 | 12 | ADC2_CH1, SPI_CLK, touch12 | free on the official pinmap, but a third-party site marks GPIO12 as flash clock: avoid for relays until verified |
 | 13 | ADC2_CH2, SPI_Q, touch13 | free |
 | 16 | ADC2_CH5; touch INT on the Touch variant | free on the non-touch board |
@@ -46,6 +46,59 @@ Power pins on the headers: 3V, 5V, GND. GPIO levels are **3.3V**, low current.
 - Output pins must be LOW/safe at boot and reset. Check strapping behavior first.
 - A mechanical relay module is usually 5V-powered with a transistor/optocoupler input and may be active-LOW. Never drive a coil from a GPIO directly. Add a flyback diode if the module does not have one.
 - Mains (230V): fuse or breaker + RCD, enclosed box, independent hardware thermal cutoff. This is not a software job.
+
+## Relay module (decision 42, human-approved)
+Facts given by the human (relay markings and product page; not independently verified by an agent):
+- LaskaKit 2-channel relay module, 2x Songle **SLA-05VDC-SL-C** (5V coil, SPDT; read by the human on the relays).
+- Product page: 5V supply, about **185 mA per relay** (coil), **optocoupler** input, **15-20 mA trigger current per channel**, H/L trigger jumper, contacts AC 240V 30A.
+- Trigger jumper set to **H** (High) => active level HIGH: `RELAY_ACTIVE_LEVEL HIGH`, `RELAY_INACTIVE_LEVEL` derived, in `pins.h`. If the jumper moves to L, only those constants change.
+
+Channel mapping:
+| Module input | GPIO | Macro | Use |
+|---|---|---|---|
+| IN1 (channel 1) | 10 | `RELAY_HEATER_PIN` | heater, contacts **COM/NO** (open when the relay is OFF or unpowered) |
+| IN2 (channel 2) | 11 | `RELAY_COOLER_PIN` | UNUSED; always driven to the inactive level unless the human approves cooling |
+
+Wiring (low-voltage side):
+- Module VCC -> 5V (see "5V supply for the relay module"), module GND -> GND.
+- Module IN1 -> GPIO10, IN2 -> GPIO11.
+- The board GND and the module GND are **common** (one shared GND), also when the module has its own 5V supply.
+- Load side (COM/NO): nothing connected until the human's explicit approval (decision 43); see "Before connecting mains".
+
+Unknown (not on the product-page facts given): whether the module has a flyback diode across each coil and a driver transistor after the optocoupler (typical for such modules, but not verified), and whether it has a JD-VCC / VCC jumper for a separate coil supply. Check the board visually / the LaskaKit schematic.
+
+GPIO drive note: the input needs 15-20 mA per channel at a 3.3 V GPIO level. This is at the edge of the ESP32-S3 default GPIO drive strength (exact drive current at 3.3 V: not verified from the datasheet in this repo). The module LED can light while the opto current is too low to switch the relay reliably, so the bench test must confirm that the **relay actually clicks** (and, with a meter, that COM-NO closes), not only that the LED lights.
+
+## 5V supply for the relay module
+Evidence (gathered by the Lead):
+- Official LilyGO schematic `schematic/T_Display_S3.pdf` (https://raw.githubusercontent.com/Xinyuan-LilyGO/T-Display-S3/main/schematic/T_Display_S3.pdf, dated 4/29/2024), "GPIO pin header" block: header nets include GPIO10, GPIO11, GPIO12, GPIO13, +5V, VDD3V3, GND.
+- Same schematic, "Power" block: VBUS from USB-C feeds the +5V rail through D3 (1N5819 Schottky, a 1 A part by its generic datasheet), with Q4 SI2307 in the battery path. No fuse, PTC or current limit on VBUS/+5V was found (the "5V/2A" fuse R10 is in the battery connector P3 path). Read from the PDF text layer only; the exact header-pin position relative to D3 is not 100% certain.
+- Official README (github.com/Xinyuan-LilyGO/T-Display-S3), electrical table: "VBUS (pin header) | 5V"; text: "The 5V pin header power source comes from USB-C, and the load capacity depends on the USB-C adapter"; "3V pin header load does not exceed 100mA". **No official maximum current for the 5V pin.**
+
+Analysis: with only channel 1 ever ON, the module draws about 185 mA (coil) + 15-20 mA (opto), plus the board itself. That fits a 500 mA USB 2.0 port only with little margin; both relays (about 370 mA) plus the board would exceed it. Coil switching noise on a shared 5V rail can also reset (brown-out) the ESP32.
+
+**Recommendation (not a verified rating):**
+- Bench tests (no load): the board 5V header may power the module, with a USB adapter of **at least 1 A**, and **only channel 1** ever active.
+- Final build: a **separate regulated 5V supply of at least 1 A** for the relay module, with a **common GND** to the board. If the module has a JD-VCC jumper, feed the coils from the separate supply there. The 3V header pin must not power the module (100 mA limit).
+- Human decides before the final build (open question A5).
+
+## Boot state of GPIO10/11
+- With the jumper on H the relay switches ON only when the input sources about 15-20 mA through the optocoupler LED. An undriven (high-impedance) pin, or a weak internal pull-up/pull-down (tens of kOhm, well under 1 mA), cannot supply that current, so **the relay stays OFF until firmware drives the pin HIGH**. Firmware must drive both pins to `RELAY_INACTIVE_LEVEL` as early as possible in `setup()`.
+- The exact ESP32-S3 reset/boot pull state and any boot-time glitch on GPIO10/11 is **not verified from the datasheet**. GPIO10/11 are not in this file's list of strapping pins (general ESP32-S3 knowledge: strapping pins are 0, 3, 45, 46; verify against the Espressif datasheet).
+- Optional, recommended: a **10 kOhm pull-down** from IN1 and from IN2 to GND, so the input is defined LOW even if the GPIO floats.
+- **Verification is the bench test** (LED / voltmeter on IN1/IN2 and listening for the relay, no load): the relay stays OFF through power-up, through the reset button, through holding BOOT, and during/after an upload.
+
+## Before connecting mains (prerequisites, decision 43)
+Software cannot certify any of this. Until every item is done and the human gives explicit approval, nothing is connected to COM/NO (tests with LED / voltmeter only).
+1. Human's explicit approval to connect the appliance / enable a real output.
+2. All 230V wiring done by a **licensed person**.
+3. An **independent hardware thermal cutoff** (not controlled by the ESP32) in the heater circuit.
+4. A **fuse** (or breaker) sized for the appliance.
+5. An **RCD**.
+6. A **closed enclosure** (no exposed mains on the relay module or terminals).
+7. Appliance details known (power, current, own thermostat, heats when plugged in?) and within the relay contact rating (open question A1).
+8. Bench test passed: relay OFF through power-up, reset, BOOT and upload; relay clicks when commanded; safety limits in `safety.h` approved by the human (decision 44).
+9. Final 5V supply decided (see "5V supply for the relay module").
 
 ## Current wiring (from README)
 - ADKeyboard OUT -> GPIO2 (ADC, 11 dB). Decoded ranges: SW1 0-300, SW2 301-950, SW3 951-2250 (about 1703 measured 2026-11-22), SW4 2251-3000 (about 2790 measured 2026-11-22; about 2664 earlier), SW5 3001-3400, no button above 3400.
