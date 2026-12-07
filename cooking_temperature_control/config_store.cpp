@@ -49,6 +49,7 @@ static Settings cur = DEFAULTS;    // values in use
 static Settings stored = DEFAULTS; // what is in flash (valid only for keys in storedKnown)
 static uint8_t storedKnown = ALL_KEYS;
 static uint8_t dirty = 0;          // keys changed since the last save
+static uint8_t wrongType = 0;      // keys found in flash with another NVS type: removed before rewrite
 static unsigned long lastChangeMs = 0;
 static unsigned long saveDelayMs = CONFIG_SAVE_DELAY_MS;
 static bool nvsOk = false;
@@ -197,14 +198,21 @@ static void noteFallback(const char* name, const char* why)
   snprintf(fallbackText + used, sizeof(fallbackText) - used, "%s%s(%s)", used ? " " : "", name, why);
 }
 
-// Key result: present and valid => value taken. Missing => default, flash state known (absent).
-// Wrong type or out of range => default, flash state unknown and the key is rewritten on the
-// next save (repair).
-static void keyBad(ConfigKey key, const char* name)
+// Key result: present and valid => value taken. Missing => default, flash state known (absent),
+// NOT reported: after the first boot a key is absent simply because it was never changed from
+// its default (writes happen only on a real change). Wrong type, out of range or corrupt =>
+// default, reported, flash state unknown and the key is rewritten on the next save (repair).
+// A wrong-type entry is removed first (see removeKey()), because an NVS put of another type does
+// not replace it.
+static void keyBad(ConfigKey key, const char* name, const char* why, bool typeWrong)
 {
-  noteFallback(name, "bad");
+  noteFallback(name, why);
   storedKnown &= (uint8_t)~keyBit(key);
   dirty |= keyBit(key);
+  if (typeWrong)
+  {
+    wrongType |= keyBit(key);
+  }
 }
 
 static void loadAll()
@@ -212,53 +220,53 @@ static void loadAll()
   PreferenceType t;
 
   t = prefs.getType(KEY_TARGET);
-  if (t == PT_INVALID) noteFallback(KEY_TARGET, "missing");
-  else if (t != PT_I16) keyBad(CONFIG_KEY_TARGET, KEY_TARGET);
+  if (t == PT_INVALID) { /* missing = default, not a fallback */ }
+  else if (t != PT_I16) keyBad(CONFIG_KEY_TARGET, KEY_TARGET, "type", true);
   else
   {
     int16_t v = prefs.getShort(KEY_TARGET, CONFIG_TARGET_DEFAULT_DECI_C);
     if (targetDeciInRange(v)) cur.targetDeci = v;
-    else keyBad(CONFIG_KEY_TARGET, KEY_TARGET);
+    else keyBad(CONFIG_KEY_TARGET, KEY_TARGET, "range", false);
   }
 
   t = prefs.getType(KEY_HOT);
-  if (t == PT_INVALID) noteFallback(KEY_HOT, "missing");
-  else if (t != PT_U8) keyBad(CONFIG_KEY_MODE, KEY_HOT);
+  if (t == PT_INVALID) { /* missing = default, not a fallback */ }
+  else if (t != PT_U8) keyBad(CONFIG_KEY_MODE, KEY_HOT, "type", true);
   else
   {
     uint8_t v = prefs.getUChar(KEY_HOT, CONFIG_MODE_HOT_DEFAULT ? 1 : 0);
     if (v <= 1) cur.hot = (v == 1);
-    else keyBad(CONFIG_KEY_MODE, KEY_HOT);
+    else keyBad(CONFIG_KEY_MODE, KEY_HOT, "range", false);
   }
 
   t = prefs.getType(KEY_HYST);
-  if (t == PT_INVALID) noteFallback(KEY_HYST, "missing");
-  else if (t != PT_U16) keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST);
+  if (t == PT_INVALID) { /* missing = default, not a fallback */ }
+  else if (t != PT_U16) keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST, "type", true);
   else
   {
     uint16_t v = prefs.getUShort(KEY_HYST, CONFIG_HYSTERESIS_DEFAULT_DECI_C);
     if (v >= CONFIG_HYSTERESIS_MIN_DECI_C && v <= CONFIG_HYSTERESIS_MAX_DECI_C) cur.hystDeci = v;
-    else keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST);
+    else keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST, "range", false);
   }
 
   t = prefs.getType(KEY_TDUR);
-  if (t == PT_INVALID) noteFallback(KEY_TDUR, "missing");
-  else if (t != PT_U32) keyBad(CONFIG_KEY_TIMER_DURATION, KEY_TDUR);
+  if (t == PT_INVALID) { /* missing = default, not a fallback */ }
+  else if (t != PT_U32) keyBad(CONFIG_KEY_TIMER_DURATION, KEY_TDUR, "type", true);
   else
   {
     uint32_t v = prefs.getUInt(KEY_TDUR, CONFIG_TIMER_DURATION_DEFAULT_S);
     if (v <= CONFIG_TIMER_DURATION_MAX_S) cur.durationS = v;
-    else keyBad(CONFIG_KEY_TIMER_DURATION, KEY_TDUR);
+    else keyBad(CONFIG_KEY_TIMER_DURATION, KEY_TDUR, "range", false);
   }
 
   t = prefs.getType(KEY_TEN);
-  if (t == PT_INVALID) noteFallback(KEY_TEN, "missing");
-  else if (t != PT_U8) keyBad(CONFIG_KEY_TIMER_ENABLED, KEY_TEN);
+  if (t == PT_INVALID) { /* missing = default, not a fallback */ }
+  else if (t != PT_U8) keyBad(CONFIG_KEY_TIMER_ENABLED, KEY_TEN, "type", true);
   else
   {
     uint8_t v = prefs.getUChar(KEY_TEN, CONFIG_TIMER_ENABLED_DEFAULT ? 1 : 0);
     if (v <= 1) cur.timerEnabled = (v == 1);
-    else keyBad(CONFIG_KEY_TIMER_ENABLED, KEY_TEN);
+    else keyBad(CONFIG_KEY_TIMER_ENABLED, KEY_TEN, "range", false);
   }
 
   // Absent program key = no program (the normal case), not reported as a fallback.
@@ -278,7 +286,7 @@ static void loadAll()
     if (!ok)
     {
       cur.progCount = 0;
-      keyBad(CONFIG_KEY_PROGRAM, KEY_PROG);
+      keyBad(CONFIG_KEY_PROGRAM, KEY_PROG, t == PT_BLOB ? "corrupt" : "type", t != PT_BLOB);
     }
   }
 
@@ -300,6 +308,7 @@ void configInit()
   stored = DEFAULTS;
   storedKnown = ALL_KEYS;
   dirty = 0;
+  wrongType = 0;
   fallbackText[0] = '\0';
 
   nvsOk = prefs.begin(NVS_NAMESPACE, false);
@@ -328,6 +337,8 @@ void configInit()
   }
 
   loadAll();
+  // fallbackText lists only wrong-type / out-of-range / corrupt keys here (missing keys are the
+  // normal "never changed from default" case after the first boot and are not listed).
   printSummary(fallbackText[0] ? "NVS loaded WITH FALLBACKS" : "NVS loaded");
   if (dirty)
   {
@@ -337,6 +348,35 @@ void configInit()
 }
 
 // ---- Save ------------------------------------------------------------------------------------
+
+static const char* keyName(ConfigKey key)
+{
+  switch (key)
+  {
+  case CONFIG_KEY_TARGET: return KEY_TARGET;
+  case CONFIG_KEY_MODE: return KEY_HOT;
+  case CONFIG_KEY_HYSTERESIS: return KEY_HYST;
+  case CONFIG_KEY_TIMER_DURATION: return KEY_TDUR;
+  case CONFIG_KEY_TIMER_ENABLED: return KEY_TEN;
+  case CONFIG_KEY_PROGRAM: return KEY_PROG;
+  }
+  return nullptr;
+}
+
+// Removes every entry with this name before a wrong-type repair write (N1, decision 53).
+// Preferences::remove() (core 3.3.11, Preferences.cpp:87) returns true only if nvs_erase_key and
+// nvs_commit succeed, false if the key is absent or on an error; so success is judged by
+// isKey() afterwards, not by the return value.
+// ASSUMPTION: entries of several NVS types may share one name and one erase may remove only one
+// of them, so the erase is repeated (bounded) until isKey() reports the name absent.
+static bool removeKey(const char* name)
+{
+  for (uint8_t i = 0; i < 4 && prefs.isKey(name); i++)
+  {
+    prefs.remove(name);
+  }
+  return !prefs.isKey(name);
+}
 
 static bool writeKey(ConfigKey key)
 {
@@ -387,7 +427,16 @@ void configUpdate()
     {
       continue; // changed and changed back: flash already holds this value
     }
-    if (writeKey(key))
+    bool removed = true;
+    if (wrongType & keyBit(key))
+    {
+      removed = removeKey(keyName(key));
+      if (removed)
+      {
+        wrongType &= (uint8_t)~keyBit(key); // name now absent; a failed write below just retries
+      }
+    }
+    if (removed && writeKey(key))
     {
       written |= keyBit(key);
       storedKnown |= keyBit(key);

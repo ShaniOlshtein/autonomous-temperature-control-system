@@ -1,9 +1,12 @@
 #pragma once
 // ADKeyboard input module (owner: display-ui). Buttons only write settings/state through
-// config_store and timer setters; they never drive relays. Stage 0: moved code, no behavior change.
+// config_store, timer and cooking functions; they never drive relays.
+// Stage 4 (decisions 49, 58): SW5 short press (released before 1.2 s) = START on release,
+// SW5 hold >= 1.2 s = STOP (no START before it). While a program runs SW1-SW4 are ignored.
 
 // Configures the ADKeyboard pin (pinMode INPUT + 11 dB attenuation on ADKEY_OUT_PIN). Call before sensors init.
 void inputInit();
 
-// Reads and debounces the ADKeyboard, prints the 250 ms ADC debug line, handles presses and long presses (was updateButtons).
+// Reads and debounces the ADKeyboard, prints one "Button state: SWn ADC=v" line per debounced
+// change (E10), handles presses, SW5 release/hold and long presses (was updateButtons).
 void inputUpdate();

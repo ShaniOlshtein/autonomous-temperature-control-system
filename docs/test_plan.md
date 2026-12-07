@@ -138,6 +138,34 @@ F. After the BLE fixes (decision 57): 30 read Target, change it with buttons, re
 
 Not testable: over-temperature 105 °C (never heat a sensor above 100 °C). Never pair on a build with Core Debug Level above None (the library would log the passkey).
 
+## Stage 4 — display update (feat/stage4-display, qa-safety APPROVED FOR COMPILE AND BENCH TEST 2026-12-07)
+NO heater; LED / relay click / voltmeter; Serial open.
+1. Boot: relay OFF; three columns, black; target column "HEAT OFF", current column "BLE ADV"; one "config:" line ("defaults for: none" after first boot).
+2. Current temperature with one decimal if it fits, rounded not truncated (compare with Serial).
+3. One sensor unplugged: red "ERR", "S1 FAULT"/"S2 FAULT", "HEAT OFF", relay OFF; clears when replugged.
+4. Both unplugged: "S1+S2 FAULT"; several faults rotate about every 1.5 s.
+5. Over-temperature: NOT tested on the bench (never heat a sensor above 100 °C) — "OVERHEAT" path reviewed by reading only.
+6. Target whole number; set 64.5 over BLE => "64.5" (report if it shows "65").
+7. SW5 (after the G1 hardware fix): short press => START on release; hold >= 2 s while cooking => STOP at about 1.2 s, no START on release; hold while stopped => no START, no click; hold 3-5 s several times while cooking => cooking never restarts; record SW5 ADC values from "Button state: SW5 ADC=...".
+8. No repeated ADC lines when idle; one "Button state" line per press/release.
+9. Timer above 99:59 shows h:mm:ss (e.g. 1:40:00), stops at 99:59:59, fits the column.
+10. G4: TIMER_VALUE selected, switch timer OFF over BLE => selection moves to ON/OFF; SW2/SW3 change nothing hidden.
+11. Program over BLE: header "Program", "STEP 1/2", step time, "TO TARGET" then "HOLDING", cyan step target; SW1-SW4 ignored; SW5 short = nothing; SW5 hold = STOP; finish => "PROG DONE", header "Timer".
+12. Manual timer reaches 0: black, "DONE", relay OFF.
+13. "HEAT ON" together with the relay LED (after 30 s min OFF); COLD => "HEAT OFF" at once.
+14. Pairing overlay: 6-digit PIN, not on Serial; unplug a sensor => "ERR: S1 FAULT" line on the overlay; after pairing/60 s normal screen with correct colour, "BLE BONDED".
+15. BLE disconnect while heating: control continues, status "BLE ADV".
+16. RST while heating: relay OFF, stays stopped.
+17. Power cycle: settings changed > 5 s before are restored; "NVS loaded" with no fallbacks.
+
+SW5 START guard (decision 60), after the G1 hardware fix; NO heater:
+R1. Wait >= 1 s after boot; 20 short SW5 presses (0.2-0.5 s) while stopped, each followed by a >= 2 s hold to stop, >= 1 s pauses: every short press STARTs; no "SW5 release ignored" lines.
+R2. Fast double tap (second press within about 0.2 s): the second START is ignored (expected); a >= 1.2 s hold still STOPs.
+R3. While cooking, hold SW5 4 s, 10 times: STOP at about 1.2 s each time, cooking never restarts; if "Button state: SW0" appears during a hold, no START may follow unless the gap was >= 300 ms (report timestamps).
+R4. Hold SW5 through RESET and about 0.5 s after boot, release: no START, relay OFF. Again with a >= 2 s hold: STOP line, no START.
+R5. During a BLE program: short SW5 => "Cooking: manual START refused"; hold >= 1.2 s => program and cooking stop, black background, header "Timer".
+R6. Rounding at >= 100 °C: NOT tested on the bench (never heat a sensor above 100 °C).
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).

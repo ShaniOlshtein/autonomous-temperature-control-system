@@ -100,6 +100,8 @@ Primary service UUID: `68fda9ea-ea0f-44dd-bbcd-6dbcf317ff2a`
 - Length must be exactly 1 + 6 x N; the wire maximum is N = 10 (61 bytes, = `CONFIG_PROGRAM_MAX_STEPS`). Otherwise 3 BAD_LENGTH.
 - The whole program is validated by `config_store` (N = 0 => INVALID; any step out of range => OUT_OF_RANGE; nothing stored).
 - Read: the stored program; a single byte `00` when none is stored.
+- Known limitation: a read longer than the MTU (up to 61 bytes when the MTU stays 23) is a long read in several parts;
+  if the program changes between the parts, the result can combine two snapshots. A re-read gives the correct value.
 - Writes longer than the MTU use a long (prepared) write; nRF Connect on Android requests a large MTU by default.
 - Changing or clearing the stored program while it runs stops the program and cooking (decision 51, control-logic).
 
