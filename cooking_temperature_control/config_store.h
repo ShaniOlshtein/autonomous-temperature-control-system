@@ -28,8 +28,9 @@
 // can notify the phone and skip echoes of its own writes.
 //
 // Persistence: NVS via Preferences (core 3.3.11), namespace "brewctl", schema version key.
-// Missing, wrong-type or out-of-range keys fall back to that key's default (reported in one
-// Serial line by configInit()). Flash is written only from configUpdate(), CONFIG_SAVE_DELAY_MS
+// Missing keys use the default silently (after the first boot they are simply unchanged defaults);
+// wrong-type, out-of-range or corrupt keys fall back to the default and are reported in one
+// Serial line by configInit(). Flash is written only from configUpdate(), CONFIG_SAVE_DELAY_MS
 // after the last change, and only for keys whose value differs from what is in flash.
 //
 // THREADING: NOT thread safe, by design (decision 50). Every function must be called from the
@@ -111,8 +112,10 @@ struct ProgramStep {
 
 // ---- Lifecycle ------------------------------------------------------------------------------
 
-// Call once in setup() (after Serial.begin, before any reader). Loads NVS; a missing, wrong-type
-// or out-of-range key => that key's default (a corrupt key is rewritten by the next save).
+// Call once in setup() (after Serial.begin, before any reader). Loads NVS. Missing keys use the
+// default silently (after the first boot they are simply unchanged defaults); wrong-type,
+// out-of-range or corrupt keys fall back to the default and are reported in one Serial line by
+// configInit() (such a key is rewritten by the next save).
 // Missing or different schema version => namespace erased, all defaults. NVS cannot be opened
 // => defaults, nothing is ever saved. Prints exactly one Serial summary line. Does not call the
 // change callback. Before configInit() all getters return the defaults.

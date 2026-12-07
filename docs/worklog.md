@@ -218,3 +218,21 @@ Entry format:
 - Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 671473 bytes (51%) ... Maximum is 1310720 bytes." "Global variables use 36400 bytes (11%) ... Maximum is 327680 bytes." No errors, no project-file warnings. qa-safety: APPROVED WITH NON-BLOCKING NOTES (first review findings 1-3 fixed and re-reviewed). BLE bundled library CONFIRMED; 4MB flash kept (decision 55)
 - Verified / Assumed / Unknown: Verified: compile output; library APIs read by ble-service and qa-safety. Assumed: decisions 52, 55-57, NimBLE enforces ENC/AUTHEN flags, onRead runs on the first read. Unknown: all RF/pairing behaviour (bench test with nRF Connect)
 - Open items: batched upload + bench test (test_plan Stage 3); Stage 4 display (BLE status, program, faults, E1, G4, overlay not hiding faults)
+
+## 2026-12-06 — end of day: Stage 3 merged, Stage 4 prepared (not started)
+- Stage 3 commit 4d2b3ac on feat/stage3-ble, merged into develop 6ccb788 (git-release; qa-safety re-issued "APPROVED FOR COMPILE AND BENCH TEST"). Branch feat/stage4-display created from 6ccb788.
+- Human asked to stop before Stage 4 and continue tomorrow. Plan: docs/plans/stage4_display.md (uncommitted, docs-only).
+- Open items: Stage 4; then one batched upload + bench tests (test_plan Stage 1-4, no heater); human merges develop -> main; decision 44 approval before any heater
+
+## 2026-12-07 — Stage 4: display update (feat/stage4-display, decisions 58-59) — IN PROGRESS
+- Requested by: human ("move to Stage 4")
+- Delegated to: display-ui (status/fault/BLE/program display, h:mm:ss, E1, E8, E10, E11, G4, overlay fault line; then qa fixes N1 SW5 START guard on the debounced state, N2 rounding, buffer warning), config-store (N1 remove-before-rewrite, N2 silent missing keys, contract comment), ble-service (ble_spec long-read line), build-runner, qa-safety
+- Files changed (uncommitted): cooking_temperature_control/{display_ui.*, input.*, config_store.*}, docs/{ble_spec,decisions,test_plan,worklog}.md, docs/plans/stage4_display.md
+- Result so far: compile exit 0 "Sketch uses 672365 bytes (51%)" before the last input.cpp change; qa-safety APPROVED FOR COMPILE AND BENCH TEST on the first version, then CHANGES REQUIRED on the first N1 fix (START guard on raw ADC blocked bounced presses); display-ui reworked it to the debounced state (idle timer starts at the first poll so a button held at boot is not armed). That last version is NOT COMPILED: the build-runner command (`powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1`) was denied by the Claude Code auto-mode permission classifier ("Undermining Oversight"); not worked around
+- Open items: human allows/runs the build; then build-runner compile -> qa-safety focused re-review (exact verdict form) -> git-release commit + merge into develop; add qa bench steps R1-R5 to test_plan Stage 4
+
+## 2026-12-07 — Stage 4 completed (feat/stage4-display, decisions 58-60)
+- Human added an allow rule for the exact build command in .claude/settings.json (her file, left uncommitted for her); the build ran again
+- Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 672369 bytes (51%) ... Maximum is 1310720 bytes." "Global variables use 36416 bytes (11%) ... Maximum is 327680 bytes." No errors, no warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (focused re-review 2 of the SW5 START guard; N2 rounding approved)
+- Verified / Assumed / Unknown: Verified: compile output. Assumed: decisions 58-60. Unknown: everything on the device (no upload yet; SW5 needs the G1 hardware fix)
+- Open items: merge into develop; one batched upload approval + bench tests test_plan Stage 1-4 (no heater); human merges develop -> main; decision 44 approval before any heater
