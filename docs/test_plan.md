@@ -2,7 +2,7 @@
 
 All tests run WITHOUT the heater connected: use an LED or the relay alone. `build-runner` compiles and, only with the human's approval of each upload, uploads; the human runs the checklist and reports.
 
-> **Update 2026-12-08 (decisions 62-65), applies to every section below:** the controlled relay is now **CH2 = GPIO11** (heater OR cooler, one at a time); **CH1 = GPIO10 is unused and must never light or click**. Wherever an older step says IN1/ch1/channel 1/GPIO10 for the heater, read CH2/GPIO11, and vice versa for the "channel 2 stays OFF" checks. Module input labels: DC+ (5V), DC- (GND), CH1, CH2; do NOT connect the input-side COM until it is checked. COLD mode now really cools (see "Cooling mode" below); steps that expect "COLD = relay never ON" are replaced by the Cooling mode section. Labels on screen: HEAT/COOL instead of HOT/COLD. First boot after this upload resets all saved settings once (NVS schema 2).
+> **Update 2026-12-08 (decisions 62-65), applies to every section below:** the controlled relay is now **CH2 = GPIO11** (heater OR cooler, one at a time); **CH1 = GPIO10 is unused and must never light or click**. Wherever an older step says IN1/ch1/channel 1/GPIO10 for the heater, read CH2/GPIO11, and vice versa for the "channel 2 stays OFF" checks. Module input labels: DC+ (5V), DC- (GND), CH1, CH2; input-side COM -> board GND (human, 2026-12-08). COLD mode now really cools (see "Cooling mode" below); steps that expect "COLD = relay never ON" are replaced by the Cooling mode section. Labels on screen: HEAT/COOL instead of HOT/COLD. First boot after this upload resets all saved settings once (NVS schema 2).
 
 ## Stage 0 — module split (no behavior change)
 Run the checklist in `docs/stage0_refactor.md` before and after. Both runs must look and behave the same.
@@ -184,7 +184,7 @@ X11. If the button sits on a long cable: 5 min idle near relay switching, no spu
 Known limitation (qa N1): a contact dropout >= 40 ms during a hold looks like a release (brief START, then STOP if still held).
 
 ## Cooling mode (decisions 62-65), NO appliance; relay LED / continuity on CH2 COM-NO only
-Setup: DC+ 5V, DC- GND, CH1 GPIO10, CH2 GPIO11, jumper H, input COM not connected. Serial 115200. Both sensors. Defaults after first boot: heat hysteresis 3.0, cool 2.0, target 65.0 (settings were reset once).
+Setup: DC+ 5V, DC- GND, input COM -> GND (precheck unpowered: COM<->DC+ must NOT beep), CH1 GPIO10, CH2 GPIO11, jumper H. Serial 115200. Both sensors. Defaults after first boot: heat hysteresis 3.0, cool 2.0, target 65.0 (settings were reset once).
 K1. Boot: CH1 and CH2 LEDs dark, no click; Serial shows schema mismatch -> defaults once; the next boot does not.
 K2. HEAT, target = room + 5: START => after <= 30 s CH2 clicks, "HEAT ON". Raise the target only so that avg is between target-3 and target: relay stays as it was (hysteresis). Target below room: OFF (after the 30 s min ON).
 K3. COOL (mode to COOL on the screen or Mode 01 over BLE), target = room - 5: START => CH2 switches ON only after the 5 min min OFF counted from the last switch; screen "COOL ON". Then set target = room + 1 (avg <= target): OFF after the 30 s min ON.
@@ -207,6 +207,37 @@ K19. Hard min in HEAT (only if K7 can be done safely): sensor <= -10 in HEAT => 
 K20. Program in COOL: 1 step at room - 3, hold 60 s: "TO TARGET" until avg <= step + 2.0, then "HOLDING"; a BLE Mode write 00 during the program switches CH2 OFF at once.
 K21. BLE: Live bit 5 only while CH2 ON in COOL, bit 4 only in HEAT; id 8 listed (refresh services / re-pair); Cool hysteresis 2.5 survives a power cycle; second boot shows no "schema mismatch".
 K22. BLE disconnect while COOL ON and during a COOL min-OFF wait: timing and state unchanged; external STOP still works.
+
+
+## Alerts, timer and blink (decision 66), NO appliance; buzzer via BC547 on GPIO21
+A1. Buzzer silent through power-up, reset, BOOT held, and during/after an upload.
+A2. Unplug a sensor >= 3 s after boot: long alarm (0.5 s on/off); any button press silences it and that press does nothing else. Without a press it stops after 2 min.
+A3. While the alarm sounds, holding SW5 or the external button 1.2 s while cooking still STOPs.
+A4. Timer ON at 00:00, START: screen shows "--:--", cooking continues on the thermostat until STOP (no stop at 0).
+A5. During that run, add time with the buttons: countdown starts; when it reaches 0 cooking stops, relay OFF, long alarm.
+A6. Timer with time, START: relay follows the target as usual; at 0 cooking stops and the alarm sounds.
+A7. Reaching the target: relay OFF, screen "AT TARGET OFF" (or "AT TARGET") in green, one short double beep, once per START.
+A8. After START no field blinks; a SW1-SW4 press while cooking makes the selection blink for 5 s, then it stops. When stopped it blinks as before.
+A9. A fault while at target: the fault text wins over "AT TARGET OFF"; the alarm sounds.
+A10. A program finishing gives the long alarm.
+A11. One sensor unplugged while cooking: alarm at once, S1/S2 FAULT, relay OFF; silence with SW1; a second alarm about 10 s later (NO READING / stale) is current behaviour (qa N2): report it.
+A12. Both sensors unplugged at boot: silent ~3 s, then alarm; relay OFF, ERR; START accepted but relay never ON.
+A13. While stopped and alarming: a short press of the external button only silences (no START); a second press > 300 ms later STARTs.
+A14. SW1-SW4 during the alarm only silence (no move, no edit).
+A15. BLE STOP during an alarm: cooking stops, the alarm keeps sounding until a button or 2 min.
+A16. A press during the short target beep is consumed (qa N1): note it.
+A17. START when already past the target: double beep and "AT TARGET OFF" right after START, no second beep.
+A18. No-timer run, one SW3 tap: countdown 00:01, then stop + DONE + alarm within ~1 s (qa N4): confirm acceptable.
+A19. Armed run, timer OFF: countdown pauses, relay follows the thermostat; timer ON: continues from the same value.
+A20. BLE Timer duration write during a no-timer run: "--:--" stays, cooking continues.
+A21. Fault re-arm: unplug, silence, replug, wait > 10 s, unplug: new alarm. Replug < 10 s: no new alarm, fault text shown, relay OFF.
+A22. Reset/power cycle during an alarm and during cooking: buzzer silent, relay OFF through reset; boots stopped; no alarm after the 3 s grace with sensors OK.
+A23. Two-step program: one double beep at step 1 target, none at step 2; long alarm at program end.
+A24. Timer reaches 0 during a fault alarm: one continuous alarm; one press silences.
+A25. (optional) TOO COLD with ice+salt <= -10 °C: alarm, TOO COLD, relay OFF; clears only after STOP and > -5 °C.
+A26. Over-temperature: NOT tested on the bench.
+A27. BLE disconnect while the relay is ON: control, buzzer and display unchanged.
+A28. Relay and buzzer silent/OFF through an upload and a BOOT reset.
 
 
 ## Results log

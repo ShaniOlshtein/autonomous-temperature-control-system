@@ -11,6 +11,7 @@
 //   program.*       - runs the stored program (step targets and holds) (control-logic)
 //   thermostat.*    - HEAT hysteresis control, requests the heater state (control-logic)
 //   cooking.*       - one START/STOP path for buttons and BLE (control-logic)
+//   buzzer.*        - active buzzer alerts: alarm on faults/timer/program end, beep at target (control-logic)
 //   display_ui.*    - TFT, sprites, rendering (display-ui)
 //   input.*         - ADKeyboard buttons (display-ui)
 //   ble_service.*   - BLE GATT service; queues writes, applies them in bleServiceUpdate() (ble-service)
@@ -27,10 +28,12 @@
 #include "program.h"
 #include "thermostat.h"
 #include "ble_service.h"
+#include "buzzer.h"
 
 void setup()
 {
   safetyInit();              // FIRST: both relay pins inactive before anything else
+  buzzerInit();              // buzzer pin inactive as early as possible (decision 66)
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // G3: never block loop() on USB-CDC writes when no host reads the port (decision 37)
   configInit();              // settings from NVS before any reader (decision 50)
@@ -53,6 +56,7 @@ void loop()
   programUpdate();           // after the timer, before the thermostat (uses the step target)
   thermostatUpdate();
   safetyUpdate();            // applies the relay outputs
+  buzzerUpdate();            // alerts from this pass's final state; never affects the relays (decision 66)
   displayUiRedrawIfNeeded();
   displayUiRender();
 }

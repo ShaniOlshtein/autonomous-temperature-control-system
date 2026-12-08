@@ -270,3 +270,14 @@ Entry format:
 - Result: Compiled, tools/build.ps1 exit 0, 674953 bytes (51%), globals 36536 (11%), no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST; N1 ble_spec "channel 1" fixed by ble-service; N2 timer/program end clears WRONG DIR without STOP (safe, noted for the human); N3 swap appliance before changing mode; N4 id 8 listing to check; N5 old test sections marked superseded; N6 settings.json not committed
 - Verified: compile. Assumed: decision 63/64 values marked ASSUMED. Unknown: device behaviour; why CH1 does not work; module input COM pin
 - Open items: upload approval; bench tests K1-K22 (no appliance)
+
+## 2026-12-08 — Upload of develop (26fd436, cooling mode) to the board
+- Delegated to: build-runner. Human approved ("מאשרת צריבה", "COM13 מאושר"). Compile exit 0, 674953 bytes (51%); upload tools/upload.ps1 -Port COM13 -Confirmed exit 0, all hashes verified, reset via RTS
+- Also: input-side COM of the relay module -> board GND (human fact, hardware.md updated by hardware-pins; open_questions/test_plan updated). Docs-only changes not yet committed
+- Unknown: device behaviour. Open items: bench tests K1-K22 (no appliance); human answers on keeping WRONG DIR visible until next START (qa N2) and why CH1 does not work
+
+## 2026-12-08 — Alerts, timer 0, blink (feat/alerts-blink, decision 66)
+- Delegated to: hardware-pins (pins.h BUZZER_PIN 21 / ACTIVE HIGH, human-approved; hardware.md buzzer via BC547), control-logic (timer no-timer run, thermostatIsTargetReached, new buzzer.*, .ino order), display-ui (blink option A, AT TARGET OFF, --:--, silencing press consumed), build-runner, qa-safety
+- Result: Compiled, tools/build.ps1 exit 0, 676697 bytes (51%), globals 36624 (11%), no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST; notes N1 press during short beep consumed, N2 second alarm ~10 s after one sensor unplugged (stale bit), N3 pause+BLE 0+resume gives a no-timer run, N4 one SW3 tap in a no-timer run arms 1 s, N5 ble_spec note on START at 00:00 pending (ble-service), N6 START past target beeps at once, N7 AGENTS.md buzzer.* row (human), N8 settings.json not committed
+- Verified: compile. Assumed: buzzer timings, boot grace, re-arm 10 s. Unknown: device behaviour, GPIO21 on header
+- Open items: upload (human approved; port to confirm); bench A1-A28

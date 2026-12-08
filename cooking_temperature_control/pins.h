@@ -33,3 +33,10 @@
 // Digital input only (GPIO13 is ADC2_CH2; it is never read as analog). Same function as ADKeyboard SW5; SW5 keeps working.
 #define START_STOP_BUTTON_PIN           13   // external START/STOP button to GND, INPUT_PULLUP, active LOW (decision 61)
 #define START_STOP_BUTTON_ACTIVE_LEVEL  LOW  // pressed = LOW; never hardcode the level elsewhere
+
+// ---- Buzzer (CONFIRMED by the human, decision 66; wiring in docs/hardware.md "Buzzer (decision 66)")
+// Active buzzer: plain digital ON/OFF (no PWM/tone). Drive it to BUZZER_INACTIVE_LEVEL as early as possible in setup().
+// Never hardcode HIGH/LOW for the buzzer; use these constants.
+#define BUZZER_PIN             21   // active buzzer via NPN low-side (BC547), + to 5V (decision 66)
+#define BUZZER_ACTIVE_LEVEL    HIGH // HIGH = buzzing
+#define BUZZER_INACTIVE_LEVEL  ((BUZZER_ACTIVE_LEVEL == HIGH) ? LOW : HIGH)

@@ -4,6 +4,9 @@
 // value is printed only when the debounced button changes (E10); while a program runs SW1-SW4
 // are ignored (the program owns the target); G4 guard for the hidden timer value.
 // Decision 61: external START/STOP button on START_STOP_BUTTON_PIN, same behaviour as SW5.
+// Decision 66: every debounced press (SW1-SW5, external button) first calls buzzerSilence(); a press
+// that silenced a sounding long alarm is consumed (no navigation, no edit, no START arming), but a
+// STOP hold from that same press still fires. Accepted SW1-SW4 presses call displayUiNoteUserActivity().
 // Buttons only write state/settings through cooking.*, timer.* and config_store.* setters; never relays.
 #include <Arduino.h>
 #include "pins.h"
@@ -13,6 +16,7 @@
 #include "config_store.h"
 #include "cooking.h"
 #include "program.h"
+#include "buzzer.h"
 
 static unsigned long lastAdKeyDebounceMillis = 0;
 static int lastAdKeyReading = 0;
@@ -228,6 +232,7 @@ static void updateLongPress()
   {
     int direction = adKeyState == 2 ? -1 : 1;
     changeSelectedValue(direction, true);
+    displayUiNoteUserActivity();
     lastLongActionMillis = now;
     longActionStarted = true;
   }
@@ -261,8 +266,15 @@ static void updateExtButton(unsigned long now)
     {
       extPressMillis = now;
       extStopHandled = false;
+      // Decision 66: silence the buzzer first; a press that silenced a long alarm is never armed
+      // for START (the STOP hold below still works).
+      bool silenced = buzzerSilence();
+      if (silenced)
+      {
+        Serial.println("Ext button: alarm silenced (press consumed)");
+      }
       // Armed only after the button's own 300 ms idle guard and with the ADKeyboard idle.
-      extStartArmed = (adKeyState == 0) && (now - extIdleStartMillis >= SW5_START_IDLE_MS);
+      extStartArmed = !silenced && (adKeyState == 0) && (now - extIdleStartMillis >= SW5_START_IDLE_MS);
       if (sw5StartArmed)
       {
         sw5StartArmed = false;
@@ -357,8 +369,33 @@ void inputUpdate()
       Serial.println("Ext button START disarmed (ADKeyboard pressed)");
     }
 
+    // Decision 66: any debounced press (SW1-SW5) silences the buzzer first, also while a program
+    // runs. A press that silenced a sounding long alarm does nothing else, except that a SW5 hold
+    // still reaches STOP (its timing starts below; START is not armed).
+    bool silenced = false;
+    if (adKeyState >= 1 && adKeyState <= 5)
+    {
+      silenced = buzzerSilence();
+      if (silenced)
+      {
+        Serial.println("Buttons: alarm silenced (press consumed)");
+      }
+    }
+
     bool editsBlocked = programIsRunning();
-    if (editsBlocked && adKeyState >= 1 && adKeyState <= 4)
+    if (adKeyState == 5)
+    {
+      sw5PressMillis = now;
+      sw5LongPressHandled = false;
+      // Decision 61: also requires the external button idle at press start.
+      sw5StartArmed = !silenced && (previousState == 0)
+                      && (now - debouncedIdleStartMillis >= SW5_START_IDLE_MS) && !extPressed;
+    }
+    else if (silenced)
+    {
+      // Consumed: no navigation, no edit (actionPressAccepted stays false, so no long-press edits).
+    }
+    else if (editsBlocked && adKeyState >= 1 && adKeyState <= 4)
     {
       // Decision 58: the program owns the target; SW1-SW4 do nothing while it runs.
       Serial.println("Buttons: ignored (program running)");
@@ -366,22 +403,17 @@ void inputUpdate()
     else if (adKeyState == 1)
     {
       moveSelection(-1);
+      displayUiNoteUserActivity();
     }
     else if (adKeyState == 4)
     {
       moveSelection(1);
+      displayUiNoteUserActivity();
     }
     else if (adKeyState == 2 || adKeyState == 3)
     {
       handleActionButton(adKeyState);
-    }
-    else if (adKeyState == 5)
-    {
-      sw5PressMillis = now;
-      sw5LongPressHandled = false;
-      // Decision 61: also requires the external button idle at press start.
-      sw5StartArmed = (previousState == 0) && (now - debouncedIdleStartMillis >= SW5_START_IDLE_MS)
-                      && !extPressed;
+      displayUiNoteUserActivity();
     }
     else if (adKeyState == 0)
     {
