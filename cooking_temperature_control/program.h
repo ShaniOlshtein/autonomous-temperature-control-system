@@ -8,9 +8,11 @@
 //  - The program is copied when it starts. If the stored program is changed or cleared while it
 //    runs, the program stops AND cooking stops (safe state). Detected by comparing with the copy
 //    every pass (the config change callback is not used: BLE owns the single slot).
-//  - A step's hold starts the first time the sensor average >= step target - hysteresis
-//    (configGetHysteresisC()). Once started, the hold keeps counting during a sensor fault (the
-//    heater is OFF by safety anyway).
+//  - A step's hold starts the first time the sensor average reaches the step target band
+//    (decision 64): HEAT avg >= step target - heat hysteresis (configGetHeatHysteresisC()),
+//    COOL avg <= step target + cool hysteresis (configGetCoolHysteresisC()); the mode is read
+//    every pass (configGetIsHot()). Once started, the hold keeps counting during a sensor fault
+//    (the relay is OFF by safety anyway).
 //  - After the last step's hold: cooking stops and the "program finished" flag is set.
 //  - If cooking is stopped by anything else (STOP button, BLE, ...), the program stops (no
 //    finished flag).

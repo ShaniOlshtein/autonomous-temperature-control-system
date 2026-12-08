@@ -2,6 +2,8 @@
 
 All tests run WITHOUT the heater connected: use an LED or the relay alone. `build-runner` compiles and, only with the human's approval of each upload, uploads; the human runs the checklist and reports.
 
+> **Update 2026-12-08 (decisions 62-65), applies to every section below:** the controlled relay is now **CH2 = GPIO11** (heater OR cooler, one at a time); **CH1 = GPIO10 is unused and must never light or click**. Wherever an older step says IN1/ch1/channel 1/GPIO10 for the heater, read CH2/GPIO11, and vice versa for the "channel 2 stays OFF" checks. Module input labels: DC+ (5V), DC- (GND), CH1, CH2; do NOT connect the input-side COM until it is checked. COLD mode now really cools (see "Cooling mode" below); steps that expect "COLD = relay never ON" are replaced by the Cooling mode section. Labels on screen: HEAT/COOL instead of HOT/COLD. First boot after this upload resets all saved settings once (NVS schema 2).
+
 ## Stage 0 — module split (no behavior change)
 Run the checklist in `docs/stage0_refactor.md` before and after. Both runs must look and behave the same.
 qa-safety review (2026-11-18): APPROVED FOR COMPILE AND BENCH TEST, NOT COMPILED. Detailed checklist from that review:
@@ -84,7 +86,7 @@ From qa-safety, 2026-11-22 (APPROVED FOR COMPILE AND BENCH TEST). Heater disconn
 10. Power cycle: back to step 1.
 
 ## Stage 1 — relay control, hysteresis, fail-safe (feat/stage1-control, qa-safety APPROVED 2026-12-06)
-Setup: NO heater, NO appliance, nothing on COM/NO/NC. Module VCC 5V, GND, IN1 GPIO10, IN2 GPIO11, jumper H. V1 = voltmeter IN1-GND, V2 = IN2-GND, continuity meter across ch1 COM-NO. Both DS18B20 connected. Serial 115200.
+**SUPERSEDED in part by decisions 62-65 (controlled relay = CH2/GPIO11; COLD now cools): steps about COLD = "relay never ON" and "channel 2 stays OFF" no longer apply; use the Cooling mode section.** Setup: NO heater, NO appliance, nothing on COM/NO/NC. Module VCC 5V, GND, IN1 GPIO10, IN2 GPIO11, jumper H. V1 = voltmeter IN1-GND, V2 = IN2-GND, continuity meter across ch1 COM-NO. Both DS18B20 connected. Serial 115200.
 1. Power-up: no click, no LED flash, V1/V2 about 0 V, COM-NO open. Serial: "OneWire devices found: 2", two address lines, "Watchdog armed: loop task, 5 s ...", STATUS with heater=0.
 2. RST button x5 (also while relay ON): relay OFF at once and stays OFF through reboot; cooking stopped.
 3. BOOT download mode (hold BOOT, tap RST, release BOOT): relay OFF >= 30 s; RST back: still OFF.
@@ -107,7 +109,7 @@ Setup: NO heater, NO appliance, nothing on COM/NO/NC. Module VCC 5V, GND, IN1 GP
 20. Over-temperature 105 °C: NOT bench-testable; do NOT heat a sensor above 100 °C.
 
 ## Stage 2 — settings in NVS, timer duration vs remaining, program runner (feat/stage2-config, qa-safety APPROVED 2026-12-06)
-Setup as Stage 1 (NO heater/appliance, LED/voltmeter on IN1, Serial 115200). Settings survive uploads (Erase Flash disabled).
+**SUPERSEDED in part by decisions 62-65 (controlled relay = CH2/GPIO11; COLD now cools): steps about COLD = "relay never ON" and "channel 2 stays OFF" no longer apply; use the Cooling mode section.** Setup as Stage 1 (NO heater/appliance, LED/voltmeter on IN1, Serial 115200). Settings survive uploads (Erase Flash disabled).
 1. First boot: one line "config: NVS initialised; target 65.0 C, HOT, hyst 0.5 C, timer 230 s OFF, program 0 steps; defaults for: all(no saved data)". Relay OFF.
 2. RST without changes: "NVS loaded WITH FALLBACKS ... (missing)" is expected until each setting was changed once.
 3. Target to 72 (SW3): one "config: saved to NVS (key mask 0x01)" about 5 s later; long hold = one save after release; no saves when idle (2 min).
@@ -181,6 +183,32 @@ X10. BLE disconnect while cooking: control continues; ext hold still STOPs.
 X11. If the button sits on a long cable: 5 min idle near relay switching, no spurious "Ext button: pressed". If any: 10 kOhm to 3.3V and/or 100 nF to GND (docs/hardware.md).
 Known limitation (qa N1): a contact dropout >= 40 ms during a hold looks like a release (brief START, then STOP if still held).
 
+## Cooling mode (decisions 62-65), NO appliance; relay LED / continuity on CH2 COM-NO only
+Setup: DC+ 5V, DC- GND, CH1 GPIO10, CH2 GPIO11, jumper H, input COM not connected. Serial 115200. Both sensors. Defaults after first boot: heat hysteresis 3.0, cool 2.0, target 65.0 (settings were reset once).
+K1. Boot: CH1 and CH2 LEDs dark, no click; Serial shows schema mismatch -> defaults once; the next boot does not.
+K2. HEAT, target = room + 5: START => after <= 30 s CH2 clicks, "HEAT ON". Raise the target only so that avg is between target-3 and target: relay stays as it was (hysteresis). Target below room: OFF (after the 30 s min ON).
+K3. COOL (mode to COOL on the screen or Mode 01 over BLE), target = room - 5: START => CH2 switches ON only after the 5 min min OFF counted from the last switch; screen "COOL ON". Then set target = room + 1 (avg <= target): OFF after the 30 s min ON.
+K4. Mode change while the relay is ON: OFF at once (Serial RELAY OFF), no ON in the other mode before its min OFF.
+K5. Hysteresis over BLE only: Heat hysteresis 0F-00 (1.5) and Cool hysteresis (6e259bc4-...) 19-00 (2.5) accepted; E8-03 => OUT_OF_RANGE; buttons/screen cannot change them.
+K6. Target -5.0 over BLE (CE-FF) accepted and shown; -6.0 (C4-FF) rejected; buttons stop at -5.
+K7. Under-temp lockout (only if a sensor can safely be put in ice+salt or a freezer at <= -10 °C; otherwise skip): relay OFF at once, "TOO COLD", bit 12; stays until STOP and sensor > -5.
+K8. Wrong direction: COOL with target = room - 3 while holding BOTH sensors together in the hand (or both in the same warm water; one sensor alone gives DISAGREE/fault instead) (avg rises >= 1 °C during >= 10 min of relay ON) => relay OFF, "WRONG DIR", bit 11; START is blocked until STOP. In HEAT: put the sensors in cold water after switch-ON (avg falls >= 1 °C during >= 10 min ON) => same.
+K9. CH1 never lights or clicks in K1-K8.
+K10. BLE disconnect during COOL: control continues.
+K11. Over-temperature tests stay excluded (never heat a sensor above 100 °C).
+K12. COOL min OFF from boot: power-cycle in COOL with demand, START at once: CH2 stays OFF until about 5 min after boot. In HEAT: about 30 s.
+K13. HEAT->COOL while CH2 ON: OFF at once; ON again only 5 min after that OFF. COOL->HEAT: OFF at once, HEAT ON after 30 s. (Procedure: always swap the appliance BEFORE changing the mode, qa N3.)
+K14. STOP while COOL ON (SW5 hold, external button, BLE command 02): CH2 OFF at once (no 30 s wait).
+K15. Unplug one sensor while COOL ON: OFF at once, S1/S2 FAULT; plug back: no ON before 5 min after that OFF. Both unplugged: OFF, ERR.
+K16. Reset button / power cycle / BOOT held while CH2 ON (HEAT, then COOL): CH2 OFF through and after, CH1 dark, boots stopped.
+K17. No false WRONG DIR: COOL with both sensors in ice water (avg falls) and HEAT with both in water that warms, relay ON >= 12 min: no WRONG DIR.
+K18. WRONG DIR latch: after K8, START again (BLE 01 or short press): fault stays, CH2 OFF; only STOP clears it. Also run K8 with the timer ON reaching 0 and note whether WRONG DIR disappears (qa N2).
+K19. Hard min in HEAT (only if K7 can be done safely): sensor <= -10 in HEAT => OFF, TOO COLD, bit 12; STOP alone while still < -5 keeps the lockout.
+K20. Program in COOL: 1 step at room - 3, hold 60 s: "TO TARGET" until avg <= step + 2.0, then "HOLDING"; a BLE Mode write 00 during the program switches CH2 OFF at once.
+K21. BLE: Live bit 5 only while CH2 ON in COOL, bit 4 only in HEAT; id 8 listed (refresh services / re-pair); Cool hysteresis 2.5 survives a power cycle; second boot shows no "schema mismatch".
+K22. BLE disconnect while COOL ON and during a COOL min-OFF wait: timing and state unchanged; external STOP still works.
+
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).
@@ -188,4 +216,5 @@ Known limitation (qa N1): a contact dropout >= 40 ms during a hold looks like a 
 - 2026-11-22 — Toolchain upload (arduino-cli, COM13): human reports SW3 does not increase the value; it moves the selection forward (acts like a navigation key). Human says SW3 also did not work on 2026-11-19 (correction to the entry above). Pending: VCC of the ADKeyboard (3.3V or 5V) and ADC readings per button from Serial before any threshold change.
 - 2026-11-22 — Toolchain bench test (arduino-cli build, one DS18B20 connected): human reports everything passes except SW3 (pre-existing threshold bug, measured ADC 1702-1705 vs limit 1700; SW4 measured 2789-2793) and SW5 (pre-existing HARDWARE fault, human will fix; not a firmware task). Approved for commit, push and PR.
 - 2026-11-22 — fix/adkey-sw3-threshold (SW3 2250 + setTxTimeoutMs(0)): human reports it works very well now (no freeze, SW3 OK). Approved for commit and push. New issue reported: with the timer OFF, navigation still stops on the hidden timer-value field (one press does nothing).
+- 2026-12-08 — develop 4871c38 (external START/STOP button, GPIO13): human reports "the button works". Which X1-X11 steps were covered: not specified. SW5 on the ADKeyboard still does not register (G1, ADC value unmeasured).
 - 2026-11-22 — fix/skip-hidden-timer-field (decision 38): human reports it works very well. Approved for commit and push.

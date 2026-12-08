@@ -33,6 +33,7 @@ static bool previousValid[TEMP_SENSOR_COUNT] = {};
 
 static float averageTemp = NAN;   // average of the latest read when all sensors are valid, else NAN
 static float hottestTemp = NAN;   // hottest valid sensor of the latest read, else NAN
+static float coldestTemp = NAN;   // coldest valid sensor of the latest read, else NAN (decision 64)
 static bool latestReadOk = false; // all sensors valid and in agreement in the latest read
 static bool disagree = false;
 static unsigned long lastFullyValidMillis = 0;
@@ -171,6 +172,7 @@ void sensorsUpdate()
     disagree = allValid && (maxValid - minValid) > SAFETY_SENSOR_MAX_DIFF_C;
     latestReadOk = allValid && !disagree;
     hottestTemp = validSensorCount > 0 ? maxValid : NAN;
+    coldestTemp = validSensorCount > 0 ? minValid : NAN;
     averageTemp = allValid ? temperatureSum / validSensorCount : NAN;
     lastReadMillis = now;
     if (latestReadOk)
@@ -219,6 +221,12 @@ float sensorsGetHottestTemp()
   // Aged by the latest read (valid or not), so one good sensor still feeds the hard limit while
   // the other one is faulty.
   return (millis() - lastReadMillis >= SAFETY_SENSOR_STALE_MS) ? NAN : hottestTemp;
+}
+
+float sensorsGetColdestTemp()
+{
+  // Same ageing rule as sensorsGetHottestTemp() (feeds the hard minimum, decision 64).
+  return (millis() - lastReadMillis >= SAFETY_SENSOR_STALE_MS) ? NAN : coldestTemp;
 }
 
 bool sensorsIsSensorFault(uint8_t index)

@@ -1,4 +1,4 @@
-// HEAT control with hysteresis (decision 45). Owner: control-logic.
+// HEAT / COOL control with hysteresis (decisions 45, 62, 64). Owner: control-logic.
 // Never touches a relay pin: safety.* reads thermostatGetRequest() and drives the output.
 #include <Arduino.h>
 #include <math.h>
@@ -9,23 +9,35 @@
 #include "program.h"
 
 static ThermostatRequest request = THERMOSTAT_OFF_NOW;
-static bool heatDemand = false; // hysteresis memory: true between "ON threshold reached" and "target reached"
+static bool demand = false;     // hysteresis memory: true between "ON threshold reached" and "target reached"
+static bool demandIsHot = true; // the mode the demand memory belongs to
 
 void thermostatUpdate()
 {
+  bool isHot = configGetIsHot();
+
+  // Mode changed: forget the demand and request an immediate OFF for this pass (decision 64).
+  if (isHot != demandIsHot)
+  {
+    demandIsHot = isHot;
+    demand = false;
+    request = THERMOSTAT_OFF_NOW;
+    return;
+  }
+
   // Decision 50: while a program runs, the current step's target is the effective target.
   // (programGetTargetC() is NAN when no program runs; the NaN guard below then requests OFF_NOW.)
   float target = programIsRunning() ? programGetTargetC() : configGetTargetTemp();
-  float hysteresis = configGetHysteresisC();
+  float hysteresis = isHot ? configGetHeatHysteresisC() : configGetCoolHysteresisC();
 
   // Not a range check (config_store validates ranges): only refuses to compare against NaN,
   // because every comparison with NaN is false and would freeze the previous state.
   bool settingsUsable = !isnan(target) && !isnan(hysteresis);
 
-  if (!timerIsCookingActive() || timerIsFinished() || !configGetIsHot() || !sensorsOk() || !settingsUsable)
+  if (!timerIsCookingActive() || timerIsFinished() || !sensorsOk() || !settingsUsable)
   {
-    // COLD = all outputs OFF (decision 45, no cooler). Forget the demand so a restart begins OFF.
-    heatDemand = false;
+    // Forget the demand so a restart begins OFF.
+    demand = false;
     request = THERMOSTAT_OFF_NOW;
     return;
   }
@@ -34,22 +46,37 @@ void thermostatUpdate()
   if (isnan(average))
   {
     // sensorsOk() already implies a valid average; kept as a second guard.
-    heatDemand = false;
+    demand = false;
     request = THERMOSTAT_OFF_NOW;
     return;
   }
 
-  if (average <= target - hysteresis)
+  if (isHot)
   {
-    heatDemand = true;
+    if (average <= target - hysteresis)
+    {
+      demand = true;
+    }
+    else if (average >= target)
+    {
+      demand = false;
+    }
+    // Between target - hysteresis and target: keep the demand.
+    request = demand ? THERMOSTAT_HEAT_ON : THERMOSTAT_OFF;
   }
-  else if (average >= target)
+  else
   {
-    heatDemand = false;
+    if (average >= target + hysteresis)
+    {
+      demand = true;
+    }
+    else if (average <= target)
+    {
+      demand = false;
+    }
+    // Between target and target + hysteresis: keep the demand.
+    request = demand ? THERMOSTAT_COOL_ON : THERMOSTAT_OFF;
   }
-  // Between target - hysteresis and target: keep heatDemand.
-
-  request = heatDemand ? THERMOSTAT_ON : THERMOSTAT_OFF;
 }
 
 ThermostatRequest thermostatGetRequest()

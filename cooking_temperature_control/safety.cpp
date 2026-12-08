@@ -1,5 +1,8 @@
 // Safety layer and the ONLY relay driver. Owner: control-logic.
 // No other module writes RELAY_HEATER_PIN or RELAY_COOLER_PIN.
+// ONE controlled relay (RELAY_HEATER_PIN, CH2) drives the heater OR the cooler, whichever is plugged
+// in; the HOT/COLD mode says which (decisions 62, 64, 65). The unused relay (RELAY_COOLER_PIN, CH1)
+// is never driven active.
 #include <Arduino.h>
 #include <math.h>
 #include "sdkconfig.h"
@@ -11,6 +14,7 @@
 #include "thermostat.h"
 #include "timer.h"
 #include "program.h"
+#include "config_store.h"
 
 // The watchdog timeout is the core's TWDT configuration (core 3.3.11 sdkconfig); the sketch does
 // not change it. These checks stop the build if the core's configuration ever differs.
@@ -20,26 +24,33 @@
 static_assert((unsigned)CONFIG_ESP_TASK_WDT_TIMEOUT_S == SAFETY_WATCHDOG_TIMEOUT_S,
               "Core task watchdog timeout differs from SAFETY_WATCHDOG_TIMEOUT_S");
 static_assert(SAFETY_OVERTEMP_RELEASE_C > 0.0f, "Lockout release margin must be positive");
+static_assert(SAFETY_UNDERTEMP_RELEASE_C > 0.0f, "Lockout release margin must be positive");
+static_assert(SAFETY_HARD_MIN_C + SAFETY_UNDERTEMP_RELEASE_C < SAFETY_HARD_MAX_C - SAFETY_OVERTEMP_RELEASE_C,
+              "Hard minimum and maximum release bands overlap");
+static_assert(SAFETY_WRONG_DIR_C > 0.0f, "Wrong-direction threshold must be positive");
 static_assert(TEMP_SENSOR_COUNT == 2, "Status bits 0/1 describe exactly two sensors");
 
-// No cooler exists (decision 42): this is the cooler's only state and it is never true.
-static const bool coolerOn = false;
-
-static bool heaterOn = false;
-static unsigned long lastHeaterSwitchMillis = 0; // last ON or OFF switch; boot counts as an OFF
+// The controlled relay (RELAY_HEATER_PIN, CH2) drives the appliance of the current mode (decisions 62, 65).
+static bool relayOn = false;
+static bool relayIsHot = true;                  // mode in which the relay was last switched ON
+static unsigned long lastRelaySwitchMillis = 0; // last ON or OFF switch (either mode); boot counts as an OFF
+static float averageAtOn = NAN;                 // sensor average when the relay last switched ON
 static bool overTempLockout = false;
+static bool underTempLockout = false;
+static bool wrongDirectionFault = false;
 static bool watchdogArmed = false;
 static bool watchdogArmAttempted = false;
-static uint16_t lastPrintedStatus = 0xFFFF;      // forces one status line on the first update
+static uint16_t lastPrintedStatus = 0xFFFF;     // forces one status line on the first update
 
-// Writes the heater pin. In dry-run mode the pin is always driven inactive.
-static void writeHeaterPin(bool on)
+// Writes the controlled relay pin (RELAY_HEATER_PIN, CH2). In dry-run mode the pin is always driven inactive.
+static void writeRelayPin(bool on)
 {
   bool drive = on && !SAFETY_DRY_RUN;
   digitalWrite(RELAY_HEATER_PIN, drive ? RELAY_ACTIVE_LEVEL : RELAY_INACTIVE_LEVEL);
 }
 
-// The ONLY write to the cooler pin anywhere: always the inactive level.
+// The ONLY write to the unused relay (RELAY_COOLER_PIN, CH1, decisions 62, 65) anywhere: always the
+// inactive level.
 static void writeCoolerPinInactive()
 {
   digitalWrite(RELAY_COOLER_PIN, RELAY_INACTIVE_LEVEL);
@@ -62,11 +73,15 @@ void safetyInit()
 {
   initRelayPin(RELAY_HEATER_PIN);
   initRelayPin(RELAY_COOLER_PIN);
-  writeHeaterPin(false);
+  writeRelayPin(false);
   writeCoolerPinInactive();
-  heaterOn = false;
+  relayOn = false;
+  relayIsHot = true;
+  averageAtOn = NAN;
   overTempLockout = false;
-  lastHeaterSwitchMillis = millis(); // the minimum OFF time counts from boot
+  underTempLockout = false;
+  wrongDirectionFault = false;
+  lastRelaySwitchMillis = millis(); // the minimum OFF time counts from boot
 }
 
 void safetyEnableWatchdog()
@@ -82,7 +97,7 @@ void safetyEnableWatchdog()
   }
   else
   {
-    Serial.println("SAFETY FAULT: watchdog NOT armed; heater locked OFF until reboot");
+    Serial.println("SAFETY FAULT: watchdog NOT armed; relay locked OFF until reboot");
   }
 }
 
@@ -90,8 +105,10 @@ static const char *requestName(ThermostatRequest request)
 {
   switch (request)
   {
-    case THERMOSTAT_ON:
-      return "ON";
+    case THERMOSTAT_HEAT_ON:
+      return "HEAT_ON";
+    case THERMOSTAT_COOL_ON:
+      return "COOL_ON";
     case THERMOSTAT_OFF:
       return "OFF";
     default:
@@ -99,26 +116,35 @@ static const char *requestName(ThermostatRequest request)
   }
 }
 
-static void setHeater(bool on, const char *reason)
+// Switches the relay. isHot = the mode the switch belongs to (recorded only on ON).
+static void setRelay(bool on, bool isHot, const char *reason)
 {
-  heaterOn = on;
-  lastHeaterSwitchMillis = millis();
-  writeHeaterPin(on);
-  Serial.printf("HEATER %s%s (%s) avg=%.2f hottest=%.2f\n",
+  if (on)
+  {
+    relayIsHot = isHot;
+    averageAtOn = sensorsGetCurrentTemp();
+  }
+  relayOn = on;
+  lastRelaySwitchMillis = millis();
+  writeRelayPin(on);
+  Serial.printf("RELAY %s %s%s (%s) avg=%.2f hottest=%.2f coldest=%.2f\n",
                 on ? "ON" : "OFF",
+                relayIsHot ? "HEAT" : "COOL",
                 SAFETY_DRY_RUN ? " (dry-run, pin stays inactive)" : "",
                 reason,
                 sensorsGetCurrentTemp(),
-                sensorsGetHottestTemp());
+                sensorsGetHottestTemp(),
+                sensorsGetColdestTemp());
 }
 
-void safetyUpdate()
+// Lockouts and the wrong-direction fault (latches and their release rules, decisions 44, 63, 64).
+static void updateLatches(unsigned long now, bool cooking)
 {
-  unsigned long now = millis();
   float hottest = sensorsGetHottestTemp();
+  float coldest = sensorsGetColdestTemp();
 
-  // Over-temperature lockout: latches at the hard max; clears only when cooking is stopped and the
-  // hottest valid sensor is below max - release.
+  // Over-temperature lockout: latches at the hard max (both modes); clears only when cooking is
+  // stopped and the hottest valid sensor is below max - release.
   if (!isnan(hottest) && hottest >= SAFETY_HARD_MAX_C)
   {
     if (!overTempLockout)
@@ -127,61 +153,135 @@ void safetyUpdate()
     }
     overTempLockout = true;
   }
-  else if (overTempLockout && !timerIsCookingActive() && !isnan(hottest) &&
+  else if (overTempLockout && !cooking && !isnan(hottest) &&
            hottest < SAFETY_HARD_MAX_C - SAFETY_OVERTEMP_RELEASE_C)
   {
     overTempLockout = false;
     Serial.printf("SAFETY: over-temperature lockout cleared (hottest=%.2f)\n", hottest);
   }
 
+  // Under-temperature lockout: latches at the hard min (both modes, decision 64); clears only when
+  // cooking is stopped and the coldest valid sensor is above min + release.
+  if (!isnan(coldest) && coldest <= SAFETY_HARD_MIN_C)
+  {
+    if (!underTempLockout)
+    {
+      Serial.printf("SAFETY: under-temperature lockout (coldest=%.2f <= %.1f)\n", coldest, SAFETY_HARD_MIN_C);
+    }
+    underTempLockout = true;
+  }
+  else if (underTempLockout && !cooking && !isnan(coldest) &&
+           coldest > SAFETY_HARD_MIN_C + SAFETY_UNDERTEMP_RELEASE_C)
+  {
+    underTempLockout = false;
+    Serial.printf("SAFETY: under-temperature lockout cleared (coldest=%.2f)\n", coldest);
+  }
+
+  // Wrong-direction fault: cleared when cooking is not active (STOP, decision 64).
+  if (wrongDirectionFault && !cooking)
+  {
+    wrongDirectionFault = false;
+    Serial.println("SAFETY: wrong-direction fault cleared (cooking stopped)");
+  }
+
+  // Detection (decision 63): relay ON continuously for SAFETY_WRONG_DIR_MS, and the average moved
+  // SAFETY_WRONG_DIR_C or more the wrong way since switch-ON. lastRelaySwitchMillis is the switch-ON
+  // time while the relay is ON. A NaN average means a sensor fault, which switches OFF anyway.
+  if (relayOn && !wrongDirectionFault && now - lastRelaySwitchMillis >= SAFETY_WRONG_DIR_MS)
+  {
+    float average = sensorsGetCurrentTemp();
+    if (!isnan(average) && !isnan(averageAtOn))
+    {
+      float rise = average - averageAtOn;
+      bool wrong = relayIsHot ? (-rise >= SAFETY_WRONG_DIR_C) : (rise >= SAFETY_WRONG_DIR_C);
+      if (wrong)
+      {
+        wrongDirectionFault = true;
+        Serial.printf("SAFETY: wrong-direction fault (%s, avg at ON=%.2f, now=%.2f)\n",
+                      relayIsHot ? "HEAT but falling" : "COOL but rising", averageAtOn, average);
+      }
+    }
+  }
+}
+
+void safetyUpdate()
+{
+  unsigned long now = millis();
+  bool cooking = timerIsCookingActive();
+  bool isHot = configGetIsHot();
+
+  updateLatches(now, cooking);
+
+  float hottest = sensorsGetHottestTemp();
+  float coldest = sensorsGetColdestTemp();
   ThermostatRequest request = thermostatGetRequest();
 
-  // Independent clamp: never ON at/above the hard max or without a hottest reading, whatever the target.
-  bool hardLimitBlocks = isnan(hottest) || hottest >= SAFETY_HARD_MAX_C;
-  bool fault = !sensorsOk() || overTempLockout || hardLimitBlocks ||
-               (watchdogArmAttempted && !watchdogArmed);
-  bool forceOff = fault || request == THERMOSTAT_OFF_NOW;
+  // Independent clamp: never ON at/above the hard max, at/below the hard min, or without a reading,
+  // whatever the target and the mode.
+  bool hardLimitBlocks = isnan(hottest) || hottest >= SAFETY_HARD_MAX_C ||
+                         isnan(coldest) || coldest <= SAFETY_HARD_MIN_C;
+  bool fault = !sensorsOk() || overTempLockout || underTempLockout || wrongDirectionFault ||
+               hardLimitBlocks || (watchdogArmAttempted && !watchdogArmed);
 
-  if (heaterOn)
-  {
-    if (forceOff)
-    {
-      setHeater(false, fault ? "fault/limit" : "stop/mode/timer");
-    }
-    else if (request == THERMOSTAT_OFF && now - lastHeaterSwitchMillis >= SAFETY_MIN_ON_MS)
-    {
-      setHeater(false, "target reached");
-    }
-    // else: stays ON until SAFETY_MIN_ON_MS has passed (normal hysteresis OFF only).
-  }
-  else if (!forceOff && request == THERMOSTAT_ON && now - lastHeaterSwitchMillis >= SAFETY_MIN_OFF_MS)
-  {
-    setHeater(true, "below target - hysteresis");
-  }
+  // Interlock (decision 62): an ON request counts only if it matches the current mode.
+  bool requestOnForMode = (request == THERMOSTAT_HEAT_ON && isHot) ||
+                          (request == THERMOSTAT_COOL_ON && !isHot);
+  bool requestOnWrongMode = (request == THERMOSTAT_HEAT_ON && !isHot) ||
+                            (request == THERMOSTAT_COOL_ON && isHot);
+  // Mode changed while ON (decision 64): immediate OFF.
+  bool modeMismatch = relayOn && relayIsHot != isHot;
 
-  // Interlock: heater and cooler never ON together (cooler never exists; kept as an explicit check).
-  if (heaterOn && coolerOn)
+  if (relayOn)
   {
-    setHeater(false, "interlock");
+    if (fault)
+    {
+      setRelay(false, isHot, "fault/limit");
+    }
+    else if (modeMismatch || requestOnWrongMode)
+    {
+      setRelay(false, isHot, "mode changed/interlock");
+    }
+    else if (request == THERMOSTAT_OFF_NOW)
+    {
+      setRelay(false, isHot, "stop/timer/setting");
+    }
+    else if (request == THERMOSTAT_OFF && now - lastRelaySwitchMillis >= SAFETY_MIN_ON_MS)
+    {
+      setRelay(false, isHot, "target reached");
+    }
+    // else: stays ON (matching ON request, or a normal OFF waiting for SAFETY_MIN_ON_MS).
+  }
+  else if (!fault && requestOnForMode && !isnan(sensorsGetCurrentTemp()))
+  {
+    unsigned long minOffMs = isHot ? SAFETY_MIN_OFF_MS : SAFETY_MIN_OFF_COOL_MS;
+    if (now - lastRelaySwitchMillis >= minOffMs)
+    {
+      setRelay(true, isHot, isHot ? "below target - heat hysteresis" : "above target + cool hysteresis");
+    }
   }
 
   // Re-assert both pins every pass (cheap register writes) so a disturbed pin is corrected.
-  writeHeaterPin(heaterOn);
+  writeRelayPin(relayOn);
   writeCoolerPinInactive();
 
   uint16_t status = safetyGetStatusBits();
   if (status != lastPrintedStatus)
   {
     lastPrintedStatus = status;
-    Serial.printf("STATUS 0x%03X: s1Fault=%d s2Fault=%d disagree=%d stale=%d lockout=%d heater=%d "
-                  "running=%d timerFinished=%d progRunning=%d progFinished=%d request=%s\n",
+    Serial.printf("STATUS 0x%04X: s1Fault=%d s2Fault=%d disagree=%d stale=%d overTemp=%d underTemp=%d "
+                  "wrongDir=%d heat=%d cool=%d mode=%s running=%d timerFinished=%d progRunning=%d "
+                  "progFinished=%d request=%s\n",
                   status,
                   (status & SAFETY_STATUS_SENSOR1_FAULT) ? 1 : 0,
                   (status & SAFETY_STATUS_SENSOR2_FAULT) ? 1 : 0,
                   (status & SAFETY_STATUS_SENSORS_DISAGREE) ? 1 : 0,
                   (status & SAFETY_STATUS_SENSOR_STALE) ? 1 : 0,
                   (status & SAFETY_STATUS_OVERTEMP_LOCKOUT) ? 1 : 0,
+                  (status & SAFETY_STATUS_UNDERTEMP_LOCKOUT) ? 1 : 0,
+                  (status & SAFETY_STATUS_WRONG_DIRECTION) ? 1 : 0,
                   (status & SAFETY_STATUS_HEATER_ON) ? 1 : 0,
+                  (status & SAFETY_STATUS_COOLER_ON) ? 1 : 0,
+                  isHot ? "HEAT" : "COOL",
                   (status & SAFETY_STATUS_RUNNING) ? 1 : 0,
                   (status & SAFETY_STATUS_TIMER_FINISHED) ? 1 : 0,
                   (status & SAFETY_STATUS_PROGRAM_RUNNING) ? 1 : 0,
@@ -190,14 +290,34 @@ void safetyUpdate()
   }
 }
 
+bool safetyIsRelayOn()
+{
+  return relayOn;
+}
+
 bool safetyIsHeaterOn()
 {
-  return heaterOn;
+  return relayOn && relayIsHot;
+}
+
+bool safetyIsCoolerOn()
+{
+  return relayOn && !relayIsHot;
 }
 
 bool safetyIsOverTempLockout()
 {
   return overTempLockout;
+}
+
+bool safetyIsUnderTempLockout()
+{
+  return underTempLockout;
+}
+
+bool safetyIsWrongDirectionFault()
+{
+  return wrongDirectionFault;
 }
 
 uint16_t safetyGetStatusBits()
@@ -219,11 +339,11 @@ uint16_t safetyGetStatusBits()
   {
     bits |= SAFETY_STATUS_OVERTEMP_LOCKOUT;
   }
-  if (heaterOn)
+  if (safetyIsHeaterOn())
   {
     bits |= SAFETY_STATUS_HEATER_ON;
   }
-  if (coolerOn)
+  if (safetyIsCoolerOn())
   {
     bits |= SAFETY_STATUS_COOLER_ON;
   }
@@ -246,6 +366,14 @@ uint16_t safetyGetStatusBits()
   if (programIsFinished())
   {
     bits |= SAFETY_STATUS_PROGRAM_FINISHED;
+  }
+  if (wrongDirectionFault)
+  {
+    bits |= SAFETY_STATUS_WRONG_DIRECTION;
+  }
+  if (underTempLockout)
+  {
+    bits |= SAFETY_STATUS_UNDERTEMP_LOCKOUT;
   }
   return bits;
 }

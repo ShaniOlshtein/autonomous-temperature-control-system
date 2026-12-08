@@ -6,7 +6,7 @@
        +--> config_store  (settings table, range validation, NVS, last-write-wins)
                   |  validated settings (ranges checked at compile time below safety.h limits)
                   v
- sensors --> thermostat --> safety --> relays (heater / cooler)
+ sensors --> thermostat --> safety --> one controlled relay (CH2: heater OR cooler; CH1 always OFF)
  timer  -----------^
 ```
 
@@ -34,7 +34,7 @@ All module files (`.ino`, `.cpp`, `.h`) live in the sketch folder `cooking_tempe
 - Loop order (Stage 3): input, config (deferred NVS save), BLE (applies queued writes and commands), display blink, sensors, timer, program, thermostat, safety, display redraw, display render.
 - START/STOP (Stage 3, `cooking.*`, owner control-logic): one path for buttons and BLE: `cookingStartManual()`, `cookingStop()`, `cookingStartProgram()`.
 - Programs (Stage 2, `program.*`, owner control-logic): runs the program stored by `config_store`; the thermostat uses the step target while a program runs.
-- The thermostat only returns a request (`THERMOSTAT_OFF_NOW` / `THERMOSTAT_OFF` / `THERMOSTAT_ON`); `safety` decides and is the only module that writes relay pins. OFF_NOW (fault, lockout, stop, timer finished, COLD) is immediate; a hysteresis OFF waits for `SAFETY_MIN_ON_MS`; ON waits for `SAFETY_MIN_OFF_MS`.
+- The thermostat only returns a request (`THERMOSTAT_OFF_NOW` / `THERMOSTAT_OFF` / `THERMOSTAT_HEAT_ON` / `THERMOSTAT_COOL_ON`; safety honours an ON only if it matches the current mode (decisions 62-64)); `safety` decides and is the only module that writes relay pins. OFF_NOW (fault, lockout, stop, timer finished, COLD) is immediate; a hysteresis OFF waits for `SAFETY_MIN_ON_MS`; ON waits for `SAFETY_MIN_OFF_MS`.
 - Watchdog: core task watchdog (`enableLoopWDT()`), 5 s, panic and reboot; the core feeds it before every `loop()`. If arming fails the heater stays locked OFF.
 - Status bits: `safetyGetStatusBits()` (bits per `docs/ble_spec.md`, plus 8 = sensor stale, 9 = program running, 10 = program finished).
 - Tasks: the Arduino loop task (priority 1) runs alone on core 1 and never blocks; it does control, BLE-queue processing and UI. The NimBLE host runs in its own task on core 0; its callbacks only queue data for the loop.
