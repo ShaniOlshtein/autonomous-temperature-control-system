@@ -236,3 +236,22 @@ Entry format:
 - Result: Compiled via tools/build.ps1, exit code 0: "Sketch uses 672369 bytes (51%) ... Maximum is 1310720 bytes." "Global variables use 36416 bytes (11%) ... Maximum is 327680 bytes." No errors, no warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (focused re-review 2 of the SW5 START guard; N2 rounding approved)
 - Verified / Assumed / Unknown: Verified: compile output. Assumed: decisions 58-60. Unknown: everything on the device (no upload yet; SW5 needs the G1 hardware fix)
 - Open items: merge into develop; one batched upload approval + bench tests test_plan Stage 1-4 (no heater); human merges develop -> main; decision 44 approval before any heater
+
+## 2026-12-07 — Stage 4 merged into develop
+- Delegated to: git-release. Commit 0b7cf0f on feat/stage4-display; merge b42c745 into develop; both pushed. main untouched (70e2d44)
+- Verified: hashes and push results (git log). Unknown: all device behaviour (no upload yet)
+- Open items: one batched upload approval; bench tests test_plan Stage 1-4 (no heater); human merges develop -> main; .claude/settings.json left uncommitted for the human
+
+## 2026-12-08 — Upload of develop (b42c745) to the board
+- Delegated to: build-runner. Human approved the upload ("מאשרת צריבה", then "COM13 מאושר"); a first attempt was stopped by her during compile, then restarted
+- Compile: tools/build.ps1 exit 0, 672369 bytes (51%), globals 36416 (11%); 2 TFT_eSPI library #warnings only
+- Upload: tools/upload.ps1 -Port COM13 -Confirmed, exit 0; esptool v5.3.1, ESP32-S3 (QFN56) rev v0.2; all images "Hash of data verified."; hard reset via RTS
+- Verified: flash written and verified. Unknown: device behaviour (bench test pending, no heater)
+- Open items: human bench tests test_plan Stage 1-4; relay connected only with USB unplugged, nothing on COM/NO
+
+## 2026-12-08 — External START/STOP button (feat/start-stop-button, decision 61)
+- Reason: SW5 does not register on two ADKeyboards; multimeter check of the ladder left unfinished (meter was on AC/mV modes)
+- Delegated to: hardware-pins (pins.h START_STOP_BUTTON_PIN 13 / ACTIVE_LEVEL LOW, human-approved contract; docs/hardware.md), display-ui (input.cpp/.h: own 40 ms debounce, 300 ms idle guard, cross-source disarm, shared START/STOP handlers), build-runner, qa-safety
+- Result: Compiled, tools/build.ps1 exit 0, 673045 bytes (51%), globals 36440 (11%), no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (notes N1 dropout limitation, N2 stuck button blocks SW5 START, N3 no log during program like SW5)
+- Verified: compile. Assumed: GPIO13 not strapping + internal pull-up (general ESP32-S3 knowledge). Unknown: device behaviour
+- Open items: upload approval; bench tests X1-X11; SW5 ADC values still unmeasured (G1)

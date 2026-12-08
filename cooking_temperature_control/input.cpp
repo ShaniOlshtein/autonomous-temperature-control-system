@@ -3,6 +3,7 @@
 // Stage 4 (decisions 49, 58): SW5 START on a short-press release, STOP on a hold (E1); the ADC
 // value is printed only when the debounced button changes (E10); while a program runs SW1-SW4
 // are ignored (the program owns the target); G4 guard for the hidden timer value.
+// Decision 61: external START/STOP button on START_STOP_BUTTON_PIN, same behaviour as SW5.
 // Buttons only write state/settings through cooking.*, timer.* and config_store.* setters; never relays.
 #include <Arduino.h>
 #include "pins.h"
@@ -39,6 +40,24 @@ static const unsigned long SW5_START_IDLE_MS = 300;
 static unsigned long debouncedIdleStartMillis = 0;
 static bool idleStartInitialised = false;
 static bool sw5StartArmed = false; // the current debounced SW5 press may fire START
+
+// Decision 61: external START/STOP push button (START_STOP_BUTTON_PIN, INPUT_PULLUP).
+// Independent state machine with the same rules as SW5 (START on a short-press release after the
+// 300 ms idle guard, STOP at a 1.2 s hold). Cross-source rule: a press is armed for START only if
+// the other source (ADKeyboard / external button) is idle when it begins; any press of the other
+// source while it is held disarms it; START also needs the other source idle at release; a STOP
+// from either source disarms both.
+static const unsigned long EXT_BUTTON_DEBOUNCE_MS = 40;
+static bool extLastReading = false;         // raw reading (true = pressed)
+static unsigned long extDebounceMillis = 0;
+static bool extPressed = false;             // debounced state (true = pressed)
+static unsigned long extPressMillis = 0;
+static bool extStopHandled = false;
+static bool extStartArmed = false;
+// Same fail safe as SW5: idle time counts from the first poll, so a button held (or stuck) at
+// boot is never armed for START.
+static unsigned long extIdleStartMillis = 0;
+static bool extIdleInitialised = false;
 
 static void moveSelection(int direction)
 {
@@ -141,10 +160,12 @@ static void handleActionButton(int button)
   actionPressAccepted = true;
 }
 
-// E1 (decision 49): START fires when SW5 is released before SW5_STOP_PRESS_MS.
-static void handleSw5ShortPress()
+// E1 (decision 49): START fires when SW5 (or the external button, decision 61) is released
+// before SW5_STOP_PRESS_MS. `source` is only used for the log line.
+static void handleStartPress(const char *source)
 {
-  Serial.println("SW5 short press: START");
+  Serial.print(source);
+  Serial.println(" short press: START");
   // Stage 3 (decision 52): one START path shared with BLE.
   // E2 fix (ASSUMPTION, Lead): repaint only on a real stopped -> cooking change, not on a press
   // while already cooking (or while a program runs, COOKING_BUSY).
@@ -156,11 +177,15 @@ static void handleSw5ShortPress()
   }
 }
 
-// STOP fires while SW5 is still held, once the hold reaches SW5_STOP_PRESS_MS. Always works,
-// also while a program runs. The release that follows does nothing.
-static void handleSw5LongPress()
+// STOP fires while SW5 (or the external button) is still held, once the hold reaches
+// SW5_STOP_PRESS_MS. Always works, also while a program runs. The release that follows does
+// nothing. Decision 61: a STOP from either source disarms START on both sources.
+static void handleStopHold(const char *source)
 {
-  Serial.println("SW5 long press: STOP");
+  Serial.print(source);
+  Serial.println(" long press: STOP");
+  sw5StartArmed = false;
+  extStartArmed = false;
   cookingStop();
   displayUiSetCookingColor(false);
 }
@@ -171,7 +196,7 @@ static void updateLongPress()
   {
     if (!sw5LongPressHandled && millis() - sw5PressMillis >= SW5_STOP_PRESS_MS)
     {
-      handleSw5LongPress();
+      handleStopHold("SW5");
       sw5LongPressHandled = true;
     }
     return;
@@ -208,10 +233,72 @@ static void updateLongPress()
   }
 }
 
+// Decision 61: debounce and handle the external START/STOP button. A stuck-pressed input acts as
+// a held button: STOP once at SW5_STOP_PRESS_MS, never START (not armed from boot, and the
+// release of a STOP hold does nothing).
+static void updateExtButton(unsigned long now)
+{
+  bool reading = digitalRead(START_STOP_BUTTON_PIN) == START_STOP_BUTTON_ACTIVE_LEVEL;
+
+  if (!extIdleInitialised)
+  {
+    extIdleStartMillis = now;
+    extIdleInitialised = true;
+  }
+
+  if (reading != extLastReading)
+  {
+    extDebounceMillis = now;
+    extLastReading = reading;
+  }
+
+  if (now - extDebounceMillis >= EXT_BUTTON_DEBOUNCE_MS && reading != extPressed)
+  {
+    extPressed = reading;
+    Serial.println(extPressed ? "Ext button: pressed" : "Ext button: released");
+
+    if (extPressed)
+    {
+      extPressMillis = now;
+      extStopHandled = false;
+      // Armed only after the button's own 300 ms idle guard and with the ADKeyboard idle.
+      extStartArmed = (adKeyState == 0) && (now - extIdleStartMillis >= SW5_START_IDLE_MS);
+      if (sw5StartArmed)
+      {
+        sw5StartArmed = false;
+        Serial.println("SW5 START disarmed (Ext button pressed)");
+      }
+    }
+    else
+    {
+      if (!extStopHandled && extStartArmed && adKeyState == 0)
+      {
+        handleStartPress("Ext button");
+      }
+      else if (!extStopHandled)
+      {
+        Serial.println("Ext button release ignored (START not armed)");
+      }
+      extStopHandled = false;
+      extStartArmed = false;
+      extIdleStartMillis = now;
+    }
+  }
+
+  // STOP while held; never blocked by the other source or by a running program.
+  if (extPressed && !extStopHandled && now - extPressMillis >= SW5_STOP_PRESS_MS)
+  {
+    handleStopHold("Ext button");
+    extStopHandled = true;
+  }
+}
+
 void inputInit()
 {
   pinMode(ADKEY_OUT_PIN, INPUT);
   analogSetPinAttenuation(ADKEY_OUT_PIN, ADC_11db);
+  // Decision 61: external button to GND, internal pull-up, active level from pins.h.
+  pinMode(START_STOP_BUTTON_PIN, INPUT_PULLUP);
 }
 
 void inputUpdate()
@@ -249,17 +336,25 @@ void inputUpdate()
     // E1: SW5 released (to any other state) before the STOP hold time => START.
     if (previousState == 5)
     {
-      if (!sw5LongPressHandled && sw5StartArmed)
+      // Decision 61: START also needs the external button idle at release.
+      if (!sw5LongPressHandled && sw5StartArmed && !extPressed)
       {
-        handleSw5ShortPress();
+        handleStartPress("SW5");
       }
       else if (!sw5LongPressHandled)
       {
-        Serial.println("SW5 release ignored (press did not follow 300 ms idle)");
+        Serial.println("SW5 release ignored (START not armed)");
       }
       sw5PressMillis = 0;
       sw5LongPressHandled = false;
       sw5StartArmed = false;
+    }
+
+    // Decision 61: any ADKeyboard press disarms a held external button's START.
+    if (adKeyState != 0 && extStartArmed)
+    {
+      extStartArmed = false;
+      Serial.println("Ext button START disarmed (ADKeyboard pressed)");
     }
 
     bool editsBlocked = programIsRunning();
@@ -284,7 +379,9 @@ void inputUpdate()
     {
       sw5PressMillis = now;
       sw5LongPressHandled = false;
-      sw5StartArmed = (previousState == 0) && (now - debouncedIdleStartMillis >= SW5_START_IDLE_MS);
+      // Decision 61: also requires the external button idle at press start.
+      sw5StartArmed = (previousState == 0) && (now - debouncedIdleStartMillis >= SW5_START_IDLE_MS)
+                      && !extPressed;
     }
     else if (adKeyState == 0)
     {
@@ -294,4 +391,5 @@ void inputUpdate()
   }
 
   updateLongPress();
+  updateExtButton(now);
 }
