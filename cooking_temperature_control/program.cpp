@@ -41,7 +41,7 @@ static bool storedProgramChanged()
 
 static void printStep()
 {
-  Serial.printf("Program step %u/%u: target %.1f C, hold %lu s (starts at target - hysteresis)\n",
+  Serial.printf("Program step %u/%u: target %.1f C, hold %lu s (starts when the target band is reached)\n",
                 (unsigned)(stepIndex + 1), (unsigned)stepCount, stepTargetC(stepIndex),
                 (unsigned long)steps[stepIndex].holdS);
 }
@@ -119,8 +119,13 @@ void programUpdate()
   if (!holding)
   {
     float average = sensorsGetCurrentTemp(); // NAN on any sensor fault => hold does not start
-    float hysteresis = configGetHysteresisC();
-    if (!isnan(average) && !isnan(hysteresis) && average >= stepTargetC(stepIndex) - hysteresis)
+    // Decision 64: HEAT starts the hold at avg >= target - heat hysteresis,
+    // COOL at avg <= target + cool hysteresis.
+    bool isHot = configGetIsHot();
+    float hysteresis = isHot ? configGetHeatHysteresisC() : configGetCoolHysteresisC();
+    float target = stepTargetC(stepIndex);
+    bool reached = isHot ? (average >= target - hysteresis) : (average <= target + hysteresis);
+    if (!isnan(average) && !isnan(hysteresis) && reached)
     {
       holding = true;
       holdStartMs = now;

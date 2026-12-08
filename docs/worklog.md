@@ -255,3 +255,18 @@ Entry format:
 - Result: Compiled, tools/build.ps1 exit 0, 673045 bytes (51%), globals 36440 (11%), no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (notes N1 dropout limitation, N2 stuck button blocks SW5 START, N3 no log during program like SW5)
 - Verified: compile. Assumed: GPIO13 not strapping + internal pull-up (general ESP32-S3 knowledge). Unknown: device behaviour
 - Open items: upload approval; bench tests X1-X11; SW5 ADC values still unmeasured (G1)
+
+## 2026-12-08 — Upload of develop (4871c38, external button) to the board
+- Delegated to: build-runner. Human approved ("מאשרת צריבה", "COM13 מאושר"). Compile exit 0, 673045 bytes (51%); upload tools/upload.ps1 -Port COM13 -Confirmed exit 0, all hashes verified, reset via RTS
+- Commits: 6139fb6 (feature), merge 4871c38 into develop; main untouched
+- Unknown: device behaviour. Open items: bench tests X1-X11 and Stage 1-4 sections (no heater)
+
+## 2026-12-08 — Human report: external button works
+- Human: "הכפתור עובד" (the button works) on develop 4871c38. Recorded in test_plan Results log. Steps covered: not specified
+- Open items: remaining bench tests (Stage 1-4 sections incl. relay click, X1-X11 details); develop -> main by the human; heater prerequisites
+
+## 2026-12-08 — Cooling mode (feat/cooling-mode, decisions 62-65)
+- Delegated to: control-logic (safety.*, thermostat.*, sensors.*, program.*), config-store (config_store.*, schema 2), ble-service (ble_service.cpp, ble_spec.md, id 8 Cool hysteresis), display-ui (display_ui.cpp HEAT/COOL, TOO COLD, WRONG DIR), hardware-pins (pins.h relay -> CH2/GPIO11, CH1 unused; hardware.md), build-runner, qa-safety
+- Result: Compiled, tools/build.ps1 exit 0, 674953 bytes (51%), globals 36536 (11%), no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST; N1 ble_spec "channel 1" fixed by ble-service; N2 timer/program end clears WRONG DIR without STOP (safe, noted for the human); N3 swap appliance before changing mode; N4 id 8 listing to check; N5 old test sections marked superseded; N6 settings.json not committed
+- Verified: compile. Assumed: decision 63/64 values marked ASSUMED. Unknown: device behaviour; why CH1 does not work; module input COM pin
+- Open items: upload approval; bench tests K1-K22 (no appliance)

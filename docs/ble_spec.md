@@ -1,6 +1,8 @@
 # BLE GATT specification
 
 **Status: ASSUMED, decision 52 — human approval pending.** (Open question B15.)
+Cooling changes (two hysteresis characteristics, signed targets, Mode COLD cools, status bits 4/5/11/12) approved by the
+human in decision 64.
 Owner: ble-service. This file defines the **wire format and BLE security only**.
 Ranges and defaults are NOT here: they live only in `cooking_temperature_control/config_store.h`.
 Implementation: `cooking_temperature_control/ble_service.h` / `ble_service.cpp`.
@@ -14,7 +16,7 @@ Implementation: `cooking_temperature_control/ble_service.h` / `ble_service.cpp`.
 - All BLE callbacks run in the NimBLE host task. They only copy data into a queue, set flags, and serve reads of the
   setting characteristics from a snapshot. Every setting change, command, Live/Event update and notification happens
   in `loop()` (`bleServiceUpdate()`).
-- Setting and Command characteristics (ids 1-7): after start-up their stored value is changed only in the NimBLE host
+- Setting and Command characteristics (ids 1-8): after start-up their stored value is changed only in the NimBLE host
   task (by the library when a write arrives, and by the read callback). `loop()` only updates a canonical snapshot
   (guarded by a spinlock); the read callback copies it into the characteristic just before the library builds the read
   response. So a written value can never be replaced before the firmware copies it, and a read returns the canonical value.
@@ -35,7 +37,9 @@ Implementation: `cooking_temperature_control/ble_service.h` / `ble_service.cpp`.
 
 ## 3. Encoding
 - All multi-byte values are **little-endian**.
-- Temperatures: **int16 in 0.1 °C** (650 = 65.0 °C). Invalid or missing reading (Live only) = `0x7FFF`.
+- Temperatures: **signed int16 (two's complement) in 0.1 °C** (650 = 65.0 °C; -50 = -5.0 °C = `CE-FF`).
+  Applies to Target, Program step targets and the Live temperature. Invalid or missing reading (Live only) = `0x7FFF`.
+- Hysteresis values: uint16 in 0.1 °C (30 = 3.0 °C).
 - Booleans: uint8, 0 = false, 1 = true; any other value is a wire-format error.
 
 ## 4. Security
@@ -73,17 +77,23 @@ Primary service UUID: `68fda9ea-ea0f-44dd-bbcd-6dbcf317ff2a`
 | Id | Characteristic | UUID | Props | Length | Format |
 |---|---|---|---|---|---|
 | 1 | Target temp | `9f146af9-ddd7-4c7a-9df9-2fb9808a7ffd` | R/W | 2 | int16, 0.1 °C |
-| 2 | Mode | `fd8eafb4-ef11-4a40-9714-8977557c1820` | R/W | 1 | uint8: 0 = HOT (heat), 1 = COLD (all outputs OFF; no cooler exists) |
-| 3 | Hysteresis | `6c81fd81-df6e-462d-95c9-82d2d4b51c75` | R/W | 2 | uint16, 0.1 °C |
+| 2 | Mode | `fd8eafb4-ef11-4a40-9714-8977557c1820` | R/W | 1 | uint8: 0 = HOT (heat), 1 = COLD (cool); the single relay (channel 2 (CH2)) drives the appliance plugged in |
+| 3 | Heat hysteresis | `6c81fd81-df6e-462d-95c9-82d2d4b51c75` | R/W | 2 | uint16, 0.1 °C (used in HOT mode) |
 | 4 | Timer duration | `70a67ebe-6c6c-4be1-9140-d23b1d594977` | R/W | 4 | uint32, seconds (setting, saved to flash) |
 | 5 | Timer enabled | `b2140ba6-7ad1-43b9-a0a5-30b8dcda1a2e` | R/W | 1 | uint8 bool |
 | 6 | Program | `0a9c9618-4645-4dc7-8ceb-fdf228f3a8e4` | R/W | 1 + 6 x count (max 61) | section 7 |
 | 7 | Command | `137371dc-8158-4ef0-a5e7-efb9f0619207` | W | 1 | uint8, section 8 |
 | - | Live | `457574b4-3203-4f38-93b9-43520db40d63` | R/N | 16 | section 10 |
 | - | Event | `6eacd392-c722-4146-abd6-a616f98faec0` | R/N | 5 | section 9 |
+| 8 | Cool hysteresis | `6e259bc4-029f-4156-9351-29cdcf4f3cfa` | R/W | 2 | uint16, 0.1 °C (used in COLD mode) |
 
 - R = read, W = write with response, N = notify. No characteristic uses indicate.
-- The "Id" column is the id used in Event notifications.
+- The "Id" column is the id used in Event notifications. Setting characteristics are ids 1-6 and 8; id 7 is the Command.
+- Order in the GATT table is as listed: Cool hysteresis is created last, so the attribute handles of the older
+  characteristics do not move.
+- Hysteresis (decision 62/64): the heat and cool hysteresis are changed **only over BLE** (not on the device). Id 3 keeps
+  the UUID of the former single "Hysteresis" characteristic and now means the HEAT hysteresis; an older client that
+  writes 2 bytes there still works. Ranges and defaults are in `config_store.h` only.
 - The draft characteristics Current temp (`b24fb434-...`), Timer remaining (`7493de62-...`) and Status (`dd030e26-...`) are
   **removed**; their data is in Live.
 - Timer duration written while cooking (decision 53 N4, implemented by control-logic in `timer.*`, not by BLE): the
@@ -94,7 +104,7 @@ Primary service UUID: `68fda9ea-ea0f-44dd-bbcd-6dbcf317ff2a`
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 1 | step count N |
-| 1 + 6 x i | 2 | step i target, int16 0.1 °C |
+| 1 + 6 x i | 2 | step i target, signed int16 0.1 °C |
 | 3 + 6 x i | 4 | step i hold time, uint32 seconds |
 
 - Length must be exactly 1 + 6 x N; the wire maximum is N = 10 (61 bytes, = `CONFIG_PROGRAM_MAX_STEPS`). Otherwise 3 BAD_LENGTH.
@@ -120,7 +130,7 @@ START/STOP use the same control path as the buttons (`cooking.h`, owner control-
 ## 9. Event (notify, 5 bytes)
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | id: characteristic id 1-7 (section 6) |
+| 0 | 1 | id: characteristic id 1-8 (section 6) |
 | 1 | 1 | result code |
 | 2 | 1 | source: 0 = LOCAL (buttons/display), 1 = BLE, 2 = INTERNAL (firmware) |
 | 3 | 1 | detail: command code for id 7; number of writes for results 6 and 9; else 0 |
@@ -131,7 +141,7 @@ Result codes: 0 OK · 1 OUT_OF_RANGE · 2 INVALID · 3 BAD_LENGTH · 4 BAD_VALUE
 
 Events are sent for:
 - every BLE write (its result, source 1);
-- every setting change NOT caused by a BLE write: `{id, 0, source, 0, seq}` with id 1-6 (buttons => source 0,
+- every setting change NOT caused by a BLE write: `{id, 0, source, 0, seq}` with id 1-6 or 8 (buttons => source 0,
   firmware => source 2), coalesced to at most one Event per setting per 250 ms (held buttons repeat fast). Changes caused by RESET TO DEFAULTS / CLEAR PROGRAM are also reported (source 1), one per
   changed setting, before the command result. The phone re-reads the characteristic to get the new value.
 - Events are not stored: only sent while an authenticated phone is connected.
@@ -139,7 +149,7 @@ Events are sent for:
 ## 10. Live (notify, 16 bytes)
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 2 | current temperature, int16 0.1 °C (average of the sensors; `0x7FFF` = invalid / sensor fault) |
+| 0 | 2 | current temperature, signed int16 0.1 °C (average of the sensors; `0x7FFF` = invalid / sensor fault) |
 | 2 | 2 | status bits, uint16 (section 12) |
 | 4 | 4 | timer, uint32 s: remaining time while cooking; otherwise the timer duration setting |
 | 8 | 1 | program step index (0-based), valid while status bit 9 or 10 is set |
@@ -162,21 +172,23 @@ Events are sent for:
 | 1 | sensor 2 fault |
 | 2 | sensors disagree |
 | 3 | over-temperature lockout |
-| 4 | heater ON |
-| 5 | cooler ON (always 0, no cooler) |
+| 4 | relay ON in HOT (heat) mode |
+| 5 | relay ON in COLD (cool) mode (bits 4 and 5 are never both set) |
 | 6 | running (cooking active) |
 | 7 | timer finished |
 | 8 | sensor data stale |
 | 9 | program running |
 | 10 | program finished |
-| 11-15 | reserved, 0 |
+| 11 | wrong-direction fault (latched until STOP) |
+| 12 | under-temperature lockout (hard minimum, both modes) |
+| 13-15 | reserved, 0 |
 
 ## 13. Notification policy
 - Live: the value is rebuilt every 250 ms; it is notified **only when it changed**, and **at most once per second**
   (a counting timer gives about 1 notification/s). No periodic notification without a change.
 - Event: one notification per Event (section 9), at most 2 per `loop()` pass (queued in between, max 16 queued;
   older ones are kept, newer ones dropped when full).
-- Setting characteristics (ids 1-6) do not notify; their change is announced by an Event.
+- Setting characteristics (ids 1-6 and 8) do not notify; their change is announced by an Event.
 - Notifications go only to an encrypted, authenticated link. Never indicate.
 
 ## 14. Test with nRF Connect (Android), no heater connected
@@ -188,21 +200,36 @@ Bytes are written as hex in little-endian order (e.g. 66.0 °C = 660 = `0x0294` 
 4. Enter a WRONG passkey: pairing fails; reading any characteristic fails; nothing changes on the device.
 5. Reconnect, enter the right passkey: Serial shows `BLE: secure bonded link`. The passkey disappears from the screen.
 6. Wait 60 s without entering the passkey (new attempt): the passkey disappears from the screen.
-7. Read Target, Mode, Hysteresis, Timer duration, Timer enabled, Program: values match the screen and `config_store.h`
-   defaults after a reset (Program `00` when none).
+7. Read Target, Mode, Heat hysteresis, Cool hysteresis, Timer duration, Timer enabled, Program: values match the screen
+   and `config_store.h` defaults after a reset (Program `00` when none). If a phone bonded before this change does not
+   list Cool hysteresis (`6e259bc4-...`), refresh the services in nRF Connect (menu "Refresh services") or forget the
+   device and pair again (Android caches the GATT table of bonded devices).
 8. Enable notifications on Live and Event. Live arrives when the temperature changes and about once per second while
    the timer counts; never faster than 1/s.
 9. Write Target `94-02` (66.0 °C): Event `01-00-01-00-xx`; the screen shows 66; Target reads `94-02`.
 10. Write Target `D0-07` (200.0 °C): Event `01-01-01-00-xx` (OUT_OF_RANGE); Target unchanged.
 11. Write Target with 1 byte `01`: Event `01-03-01-00-xx` (BAD_LENGTH); Target unchanged.
 12. Write Mode `02`: Event `02-04-01-00-xx` (BAD_VALUE). Write Timer enabled `01`: timer shows ON on the screen.
+12a. Signed target: write Target `CE-FF` (-5.0 °C): Event `01-00-01-00-xx`; Target reads `CE-FF`; the screen shows -5.
+    Write Target `C4-FF` (-6.0 °C): Event `01-01-01-00-xx` (OUT_OF_RANGE); Target unchanged.
+12b. Hysteresis (values different from the defaults): write Heat hysteresis `0F-00` (1.5 °C): Event `03-00-01-00-xx`.
+    Write Cool hysteresis `19-00` (2.5 °C): Event `08-00-01-00-xx`; both read back the written bytes. Write Cool hysteresis `01` (1 byte):
+    `08-03-01-00-xx` (BAD_LENGTH). Write Cool hysteresis `E8-03` (100.0 °C): `08-01-01-00-xx` (OUT_OF_RANGE);
+    value unchanged. The device screen/buttons offer no way to change either hysteresis.
+12c. Mode: write Mode `01`: Event `02-00-01-00-xx`; the screen shows COOL. While stopped, Live bits 4 and 5 are 0.
+    (Relay behaviour in COLD mode is checked with the relay LED only, no appliance connected.)
 13. Change the target with the buttons: Event `01-00-00-00-xx` (source LOCAL).
-14. Command `01` (START): Event `07-00-01-01-xx`; Live status bit 6 set; the relay LED follows the thermostat.
+14. Command `01` (START): Event `07-00-01-01-xx`; Live status bit 6 set; the relay LED follows the thermostat;
+    when the relay LED is ON, Live bit 4 is set in HOT mode and bit 5 in COLD mode (never both).
     Command `03` while cooking: Event `07-07-01-03-xx` (BUSY). Command `02` (STOP): Event `07-00-01-02-xx`; bit 6 cleared.
+    Command `03` while stopped (after step 12b): Events `03-00-01-00-xx` and `08-00-01-00-xx` (among the other changed
+    settings), then `07-00-01-03-xx`; both hysteresis values read the `config_store.h` defaults again.
 15. Command `04` with no program: `07-08-01-04-xx` (NO_PROGRAM). Write Program `01-58-02-3C-00-00-00`
     (1 step: 60.0 °C, hold 60 s): Event `06-00-01-00-xx`. Command `04`: bit 9 set. Command `05` (CLEAR PROGRAM):
     program and cooking stop (bits 9 and 6 cleared).
 16. Write Program with 6 bytes: BAD_LENGTH. Write Program `01-D0-07-3C-00-00-00` (200.0 °C): OUT_OF_RANGE, program unchanged.
+    Write Program `01-CE-FF-3C-00-00-00` (1 step: -5.0 °C, hold 60 s): Event `06-00-01-00-xx`; Program reads it back.
+    `01-C4-FF-3C-00-00-00` (-6.0 °C): OUT_OF_RANGE, program unchanged. Then Command `05` to clear it.
 17. Rate limit: write Target 10+ times quickly: at most 8 + 4/s are applied; one Event `xx-06-01-<count>-xx` per second.
     During the flood, Command `02` (STOP) still stops cooking at once.
 18. Disconnect: Serial `BLE: disconnected`; cooking/relay state unchanged; the device advertises again.

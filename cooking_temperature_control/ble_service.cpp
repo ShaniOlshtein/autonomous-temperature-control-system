@@ -9,7 +9,7 @@
 //    flags, and (onRead) copy the canonical value snapshot into the characteristic being read.
 //    No Serial, no config_store call, no cooking call, no notify.
 //  - Everything else runs in the loop task (bleServiceInit / bleServiceUpdate / getters).
-//  - Writable characteristics (ids 1-7): after bleServiceInit() their value is changed ONLY in the
+//  - Writable characteristics (ids 1-8): after bleServiceInit() their value is changed ONLY in the
 //    NimBLE host task (by the library just before onWrite, BLECharacteristic.cpp:978, and by our
 //    onRead). The loop task never calls setValue() on them; it only updates s_snap (s_snapMux).
 //    So the written bytes cannot be replaced before onWrite copies them, and no lock is needed there.
@@ -46,7 +46,8 @@ namespace
 const char* const kServiceUuid       = "68fda9ea-ea0f-44dd-bbcd-6dbcf317ff2a";
 const char* const kTargetUuid        = "9f146af9-ddd7-4c7a-9df9-2fb9808a7ffd";
 const char* const kModeUuid          = "fd8eafb4-ef11-4a40-9714-8977557c1820";
-const char* const kHysteresisUuid    = "6c81fd81-df6e-462d-95c9-82d2d4b51c75";
+const char* const kHeatHystUuid      = "6c81fd81-df6e-462d-95c9-82d2d4b51c75";   // id 3 (was "Hysteresis")
+const char* const kCoolHystUuid      = "6e259bc4-029f-4156-9351-29cdcf4f3cfa";   // id 8 (decision 64)
 const char* const kTimerDurationUuid = "70a67ebe-6c6c-4be1-9140-d23b1d594977";
 const char* const kTimerEnabledUuid  = "b2140ba6-7ad1-43b9-a0a5-30b8dcda1a2e";
 const char* const kProgramUuid       = "0a9c9618-4645-4dc7-8ceb-fdf228f3a8e4";
@@ -60,13 +61,21 @@ enum : uint8_t
   kChrNone = 0,
   kChrTarget = 1,
   kChrMode = 2,
-  kChrHysteresis = 3,
+  kChrHeatHyst = 3,
   kChrTimerDuration = 4,
   kChrTimerEnabled = 5,
   kChrProgram = 6,
   kChrCommand = 7,
-  kChrCount = 8
+  kChrCoolHyst = 8,
+  kChrCount = 9
 };
+
+// Setting characteristics (readable and writable, served from s_snap): ids 1-6 and 8.
+// The Command (id 7) is write-only and has no snapshot.
+bool isSettingId(uint8_t id)
+{
+  return id >= kChrTarget && id < kChrCount && id != kChrCommand;
+}
 
 // Event result codes (spec section 9).
 enum : uint8_t
@@ -335,7 +344,7 @@ void queueWrite(BLECharacteristic* c, const ble_gap_conn_desc* desc)
 void serveRead(BLECharacteristic* c)
 {
   uint8_t id = idForChr(c);
-  if (id == kChrNone || id == kChrCommand)
+  if (!isSettingId(id))
   {
     return;
   }
@@ -551,7 +560,8 @@ uint8_t idForKey(ConfigKey key)
   {
   case CONFIG_KEY_TARGET: return kChrTarget;
   case CONFIG_KEY_MODE: return kChrMode;
-  case CONFIG_KEY_HYSTERESIS: return kChrHysteresis;
+  case CONFIG_KEY_HYST_HEAT: return kChrHeatHyst;
+  case CONFIG_KEY_HYST_COOL: return kChrCoolHyst;
   case CONFIG_KEY_TIMER_DURATION: return kChrTimerDuration;
   case CONFIG_KEY_TIMER_ENABLED: return kChrTimerEnabled;
   case CONFIG_KEY_PROGRAM: return kChrProgram;
@@ -587,9 +597,9 @@ void flushChangeEvents(unsigned long now)
     return;
   }
   s_lastChangeFlushMs = now;
-  for (uint8_t id = kChrTarget; id <= kChrProgram; id++)
+  for (uint8_t id = kChrTarget; id < kChrCount; id++)
   {
-    if (s_changePending[id])
+    if (isSettingId(id) && s_changePending[id])
     {
       s_changePending[id] = false;
       pushEvent(id, kResOk, s_changeSource[id], 0);
@@ -607,8 +617,11 @@ size_t encodeSetting(uint8_t id, uint8_t* buf)
   case kChrMode:
     buf[0] = configGetIsHot() ? 0 : 1;
     return 1;
-  case kChrHysteresis:
-    put16(buf, (uint16_t)lroundf(configGetHysteresisC() * 10.0f));
+  case kChrHeatHyst:
+    put16(buf, (uint16_t)lroundf(configGetHeatHysteresisC() * 10.0f));
+    return 2;
+  case kChrCoolHyst:
+    put16(buf, (uint16_t)lroundf(configGetCoolHysteresisC() * 10.0f));
     return 2;
   case kChrTimerDuration:
     put32(buf, configGetTimerDurationS());
@@ -641,9 +654,9 @@ size_t encodeSetting(uint8_t id, uint8_t* buf)
 // (BLE task); the loop never calls setValue() on a writable characteristic after init.
 void refreshValues()
 {
-  for (uint8_t id = kChrTarget; id <= kChrProgram; id++)
+  for (uint8_t id = kChrTarget; id < kChrCount; id++)
   {
-    if (!s_dirty[id])
+    if (!isSettingId(id) || !s_dirty[id])
     {
       continue;
     }
@@ -762,9 +775,12 @@ uint8_t applyWrite(const WriteEntry& e)
     if (e.len != 1) return kResBadLength;
     if (d[0] > 1) return kResBadValue;
     return mapConfig(configSetIsHot(d[0] == 0, CONFIG_SRC_BLE));
-  case kChrHysteresis:
+  case kChrHeatHyst:
     if (e.len != 2) return kResBadLength;
-    return mapConfig(configSetHysteresisC(get16(d) / 10.0f, CONFIG_SRC_BLE));
+    return mapConfig(configSetHeatHysteresisC(get16(d) / 10.0f, CONFIG_SRC_BLE));
+  case kChrCoolHyst:
+    if (e.len != 2) return kResBadLength;
+    return mapConfig(configSetCoolHysteresisC(get16(d) / 10.0f, CONFIG_SRC_BLE));
   case kChrTimerDuration:
     // Decision 53 N4 (remaining time while cooking) is handled by control-logic in timer.*.
     if (e.len != 4) return kResBadLength;
@@ -802,7 +818,8 @@ const char* chrName(uint8_t id)
   {
   case kChrTarget: return "target";
   case kChrMode: return "mode";
-  case kChrHysteresis: return "hysteresis";
+  case kChrHeatHyst: return "heat hysteresis";
+  case kChrCoolHyst: return "cool hysteresis";
   case kChrTimerDuration: return "timer duration";
   case kChrTimerEnabled: return "timer enabled";
   case kChrProgram: return "program";
@@ -1081,13 +1098,15 @@ void bleServiceInit()
 
   s_chr[kChrTarget] = svc->createCharacteristic(kTargetUuid, kRead | kWrite);
   s_chr[kChrMode] = svc->createCharacteristic(kModeUuid, kRead | kWrite);
-  s_chr[kChrHysteresis] = svc->createCharacteristic(kHysteresisUuid, kRead | kWrite);
+  s_chr[kChrHeatHyst] = svc->createCharacteristic(kHeatHystUuid, kRead | kWrite);
   s_chr[kChrTimerDuration] = svc->createCharacteristic(kTimerDurationUuid, kRead | kWrite);
   s_chr[kChrTimerEnabled] = svc->createCharacteristic(kTimerEnabledUuid, kRead | kWrite);
   s_chr[kChrProgram] = svc->createCharacteristic(kProgramUuid, kRead | kWrite);
   s_chr[kChrCommand] = svc->createCharacteristic(kCommandUuid, kWrite);
   s_live = svc->createCharacteristic(kLiveUuid, kRead | kNotify);
   s_event = svc->createCharacteristic(kEventUuid, kRead | kNotify);
+  // Created last so the attribute handles of the existing characteristics stay where they were.
+  s_chr[kChrCoolHyst] = svc->createCharacteristic(kCoolHystUuid, kRead | kWrite);
 
   for (uint8_t i = kChrTarget; i < kChrCount; i++)
   {
@@ -1105,7 +1124,7 @@ void bleServiceInit()
   }
 
   // Initial values, set here before advertising (no connection yet). After this point the loop task
-  // never calls setValue() on ids 1-7; reads of ids 1-6 are served from s_snap in onRead.
+  // never calls setValue() on ids 1-8; reads of ids 1-6 and 8 are served from s_snap in onRead.
   // The Program value gets its maximum capacity first (WString move() reuses a large enough buffer,
   // so later shorter values are copied in place).
   uint8_t zero[kProgramMaxLen];
@@ -1115,9 +1134,9 @@ void bleServiceInit()
   uint8_t ev[kEventLen] = {0, 0, 0, 0, 0};
   setCharValue(s_event, ev, kEventLen);
   refreshValues();
-  for (uint8_t id = kChrTarget; id <= kChrProgram; id++)
+  for (uint8_t id = kChrTarget; id < kChrCount; id++)
   {
-    if (s_snap[id].valid)
+    if (isSettingId(id) && s_snap[id].valid)
     {
       setCharValue(s_chr[id], s_snap[id].bytes, s_snap[id].len);
     }

@@ -14,12 +14,14 @@
 #define TEMP_SENSOR_PIN    3   // OneWire data for the DS18B20 sensors (ADC1_CH2; strapping pin, see docs/hardware.md)
 #define TEMP_SENSOR_COUNT  2   // number of DS18B20 sensors on the shared bus
 
-// ---- Relay outputs (CONFIRMED by the human, decision 42; details in docs/hardware.md "Relay module")
+// ---- Relay outputs (CONFIRMED by the human, decisions 42, 62, 65; details in docs/hardware.md "Relay module")
 // Module: LaskaKit 2-channel, 2x Songle SLA-05VDC-SL-C, optocoupler inputs, H/L trigger jumper set to H.
+// Module inputs as labelled: CH1 -> GPIO10, CH2 -> GPIO11 (wiring unchanged by decision 65).
+// ONE controlled relay (decision 62/65): CH2 drives whichever appliance (heater OR cooler) is plugged into the socket.
+// CH1 is unused and must ALWAYS be driven to RELAY_INACTIVE_LEVEL.
 // Both pins are on the header (official LilyGO schematic, "GPIO pin header" block). ADC/strapping notes: docs/hardware.md.
-#define RELAY_HEATER_PIN  10   // CONFIRMED: module IN1 = channel 1 = heater, contacts COM/NO
-#define RELAY_COOLER_PIN  11   // CONFIRMED wired to module IN2 = channel 2, UNUSED: must ALWAYS be driven to
-                               // RELAY_INACTIVE_LEVEL unless the human approves a cooling output
+#define RELAY_HEATER_PIN  11   // CONFIRMED: module CH2 = the controlled relay (heater OR cooler, decision 62), contacts COM/NO
+#define RELAY_COOLER_PIN  10   // CONFIRMED wired to module CH1, UNUSED: always RELAY_INACTIVE_LEVEL
 // Relay active level: the ONLY place that says which level switches a relay ON. Never hardcode HIGH/LOW for a relay.
 // Valid only while the module jumper is on H (High trigger). If the jumper moves to L, change only these two lines.
 // Bench-check with an LED / voltmeter only (no load, decision 43): relay must stay OFF through power-up, reset and BOOT.

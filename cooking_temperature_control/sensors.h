@@ -23,6 +23,11 @@ float sensorsGetCurrentTemp();
 // than SAFETY_SENSOR_STALE_MS.
 float sensorsGetHottestTemp();
 
+// Coldest VALID sensor of the latest read, in C (used by the hard minimum, decision 64). Still valid
+// when another sensor is faulty. NAN when no sensor was valid in the latest read, or the latest read
+// is older than SAFETY_SENSOR_STALE_MS.
+float sensorsGetColdestTemp();
+
 // True when sensor `index` (0-based, < TEMP_SENSOR_COUNT) is faulty: not found at boot, or its
 // latest reading was invalid. Out-of-range index => true.
 bool sensorsIsSensorFault(uint8_t index);
@@ -35,5 +40,5 @@ bool sensorsIsDisagree();
 bool sensorsIsStale();
 
 // True only when all TEMP_SENSOR_COUNT sensors were found at boot, the latest read had every
-// sensor valid, they agree, and the data is not stale. Heater may run only when true.
+// sensor valid, they agree, and the data is not stale. The relay may be ON only when true.
 bool sensorsOk();

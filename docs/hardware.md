@@ -29,8 +29,8 @@ Rows marked **(general ESP32-S3 knowledge)** are NOT from the LilyGO files: veri
 | 1 | ADC1_CH0, touch1 | free |
 | 2 | ADC1_CH1, touch2 | **used**: ADKeyboard OUT (`ADKEY_OUT_PIN`) |
 | 3 | ADC1_CH2, touch3. ESP32-S3 strapping pin (JTAG source) — general knowledge | **used**: DS18B20 OneWire (`TEMP_SENSOR_PIN`). Works with the 4.7k pull-up in practice; verify against the ESP32-S3 datasheet |
-| 10 | ADC1_CH9, SPI_CS, touch10. On the header per the official schematic (see "Relay module") | **used**: relay module IN1, channel 1 = heater (`RELAY_HEATER_PIN`), CONFIRMED (decision 42) |
-| 11 | ADC2_CH0, SPI_D, touch11. On the header per the official schematic (see "Relay module") | **used**: relay module IN2, channel 2, UNUSED output, always inactive (`RELAY_COOLER_PIN`), CONFIRMED (decision 42) |
+| 10 | ADC1_CH9, SPI_CS, touch10. On the header per the official schematic (see "Relay module") | **used**: relay module CH1 (IN1), UNUSED output, always inactive (`RELAY_COOLER_PIN`), CONFIRMED (decisions 42, 65) |
+| 11 | ADC2_CH0, SPI_D, touch11. On the header per the official schematic (see "Relay module") | **used**: relay module CH2 (IN2), the controlled relay: heater OR cooler (`RELAY_HEATER_PIN`), CONFIRMED (decisions 62, 65) |
 | 12 | ADC2_CH1, SPI_CLK, touch12 | free on the official pinmap, but a third-party site marks GPIO12 as flash clock: avoid for relays until verified |
 | 13 | ADC2_CH2, SPI_Q (general-purpose SPI2/FSPI, not the flash bus), touch13. On the header per the official schematic (see "5V supply for the relay module") | **used**: external START/STOP button to GND, digital input with internal pull-up (`START_STOP_BUTTON_PIN`), CONFIRMED (decision 61) |
 | 16 | ADC2_CH5; touch INT on the Touch variant | free on the non-touch board |
@@ -47,21 +47,26 @@ Power pins on the headers: 3V, 5V, GND. GPIO levels are **3.3V**, low current.
 - A mechanical relay module is usually 5V-powered with a transistor/optocoupler input and may be active-LOW. Never drive a coil from a GPIO directly. Add a flyback diode if the module does not have one.
 - Mains (230V): fuse or breaker + RCD, enclosed box, independent hardware thermal cutoff. This is not a software job.
 
-## Relay module (decision 42, human-approved)
+## Relay module (decisions 42, 62, 65, human-approved)
 Facts given by the human (relay markings and product page; not independently verified by an agent):
 - LaskaKit 2-channel relay module, 2x Songle **SLA-05VDC-SL-C** (5V coil, SPDT; read by the human on the relays).
 - Product page: 5V supply, about **185 mA per relay** (coil), **optocoupler** input, **15-20 mA trigger current per channel**, H/L trigger jumper, contacts AC 240V 30A.
 - Trigger jumper set to **H** (High) => active level HIGH: `RELAY_ACTIVE_LEVEL HIGH`, `RELAY_INACTIVE_LEVEL` derived, in `pins.h`. If the jumper moves to L, only those constants change.
 
-Channel mapping:
+Module input labels (as reported by the human, 2026-12-08): **DC+, DC-, COM, CH1, CH2**. Earlier text in this file used the generic names VCC/GND/IN1/IN2; they mean DC+/DC-/CH1/CH2.
+
+Channel mapping (decision 65; ONE controlled relay per decision 62):
 | Module input | GPIO | Macro | Use |
 |---|---|---|---|
-| IN1 (channel 1) | 10 | `RELAY_HEATER_PIN` | heater, contacts **COM/NO** (open when the relay is OFF or unpowered) |
-| IN2 (channel 2) | 11 | `RELAY_COOLER_PIN` | UNUSED; always driven to the inactive level unless the human approves cooling |
+| CH1 (IN1, channel 1) | 10 | `RELAY_COOLER_PIN` | UNUSED; always driven to `RELAY_INACTIVE_LEVEL` (name kept from decision 42; it is NOT a cooling output) |
+| CH2 (IN2, channel 2) | 11 | `RELAY_HEATER_PIN` | the controlled relay: drives whichever appliance is plugged into the single socket (heater in HEAT, cooler in COOL, decision 62), contacts **COM/NO** (open when the relay is OFF or unpowered) |
 
-Wiring (low-voltage side):
-- Module VCC -> 5V (see "5V supply for the relay module"), module GND -> GND.
-- Module IN1 -> GPIO10, IN2 -> GPIO11.
+Reason for CH2 (decision 65): the human said only channel 2 will work for her; the cause (CH1 faulty, or the socket wired to CH2) was not stated: **unknown**.
+
+Wiring (low-voltage side, unchanged by decision 65):
+- Module DC+ -> 5V (see "5V supply for the relay module"), module DC- -> GND.
+- Module CH1 -> GPIO10, CH2 -> GPIO11.
+- Module input-side **COM** pin: function **UNKNOWN** (it may be a common for the optocoupler inputs, tied to DC+ or DC-, or used with the H/L jumper; not verified). **Do not connect it** until it is checked with a continuity meter against DC- and DC+ (module unpowered) and the result is recorded here. This input-side COM is not the relay contact COM on the load side.
 - The board GND and the module GND are **common** (one shared GND), also when the module has its own 5V supply.
 - Load side (COM/NO): nothing connected until the human's explicit approval (decision 43); see "Before connecting mains".
 
@@ -75,18 +80,19 @@ Evidence (gathered by the Lead):
 - Same schematic, "Power" block: VBUS from USB-C feeds the +5V rail through D3 (1N5819 Schottky, a 1 A part by its generic datasheet), with Q4 SI2307 in the battery path. No fuse, PTC or current limit on VBUS/+5V was found (the "5V/2A" fuse R10 is in the battery connector P3 path). Read from the PDF text layer only; the exact header-pin position relative to D3 is not 100% certain.
 - Official README (github.com/Xinyuan-LilyGO/T-Display-S3), electrical table: "VBUS (pin header) | 5V"; text: "The 5V pin header power source comes from USB-C, and the load capacity depends on the USB-C adapter"; "3V pin header load does not exceed 100mA". **No official maximum current for the 5V pin.**
 
-Analysis: with only channel 1 ever ON, the module draws about 185 mA (coil) + 15-20 mA (opto), plus the board itself. That fits a 500 mA USB 2.0 port only with little margin; both relays (about 370 mA) plus the board would exceed it. Coil switching noise on a shared 5V rail can also reset (brown-out) the ESP32.
+Analysis: with only one channel ever ON (CH2 since decision 65), the module draws about 185 mA (coil) + 15-20 mA (opto), plus the board itself. That fits a 500 mA USB 2.0 port only with little margin; both relays (about 370 mA) plus the board would exceed it. Coil switching noise on a shared 5V rail can also reset (brown-out) the ESP32.
 
 **Recommendation (not a verified rating):**
-- Bench tests (no load): the board 5V header may power the module, with a USB adapter of **at least 1 A**, and **only channel 1** ever active.
+- Bench tests (no load): the board 5V header may power the module, with a USB adapter of **at least 1 A**, and **only CH2** ever active (decision 65; CH1 always OFF).
 - Final build: a **separate regulated 5V supply of at least 1 A** for the relay module, with a **common GND** to the board. If the module has a JD-VCC jumper, feed the coils from the separate supply there. The 3V header pin must not power the module (100 mA limit).
 - Human decides before the final build (open question A5).
 
 ## Boot state of GPIO10/11
 - With the jumper on H the relay switches ON only when the input sources about 15-20 mA through the optocoupler LED. An undriven (high-impedance) pin, or a weak internal pull-up/pull-down (tens of kOhm, well under 1 mA), cannot supply that current, so **the relay stays OFF until firmware drives the pin HIGH**. Firmware must drive both pins to `RELAY_INACTIVE_LEVEL` as early as possible in `setup()`.
 - The exact ESP32-S3 reset/boot pull state and any boot-time glitch on GPIO10/11 is **not verified from the datasheet**. GPIO10/11 are not in this file's list of strapping pins (general ESP32-S3 knowledge: strapping pins are 0, 3, 45, 46; verify against the Espressif datasheet).
-- Optional, recommended: a **10 kOhm pull-down** from IN1 and from IN2 to GND, so the input is defined LOW even if the GPIO floats.
-- **Verification is the bench test** (LED / voltmeter on IN1/IN2 and listening for the relay, no load): the relay stays OFF through power-up, through the reset button, through holding BOOT, and during/after an upload.
+- Optional, recommended: a **10 kOhm pull-down** from CH1 and from CH2 to GND, so the input is defined LOW even if the GPIO floats.
+- **Verification is the bench test** (LED / voltmeter on CH1/CH2 and listening for the relay, no load): both relays stay OFF through power-up, through the reset button, through holding BOOT, and during/after an upload.
+- Bench check after decision 65 (no load): while cooking, the **CH2** LED and click must follow the control output (ON/OFF as the thermostat switches, in HEAT and in COOL); **CH1 must stay OFF at all times** (LED never lights, never clicks). If CH1 ever switches, or CH2 does not follow, stop and report: the firmware or the wiring does not match decision 65.
 
 ## External START/STOP button (decision 61, human-approved)
 - Part (given by the human): 4-leg tactile push button "WJW 14". Each pair of legs is connected internally; the human wires **two diagonal legs**, which are always the switched pair.

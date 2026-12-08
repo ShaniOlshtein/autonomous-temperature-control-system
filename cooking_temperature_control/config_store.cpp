@@ -15,7 +15,9 @@ static const char* const NVS_NAMESPACE = "brewctl";
 static const char* const KEY_SCHEMA = "schema"; // uint8  (PT_U8)  CONFIG_SCHEMA_VERSION
 static const char* const KEY_TARGET = "tgt";    // int16  (PT_I16) 0.1 C
 static const char* const KEY_HOT = "hot";       // uint8  (PT_U8)  1 = HOT, 0 = COLD
-static const char* const KEY_HYST = "hyst";     // uint16 (PT_U16) 0.1 C
+static const char* const KEY_HYST_HEAT = "hysth"; // uint16 (PT_U16) 0.1 C (schema 2)
+static const char* const KEY_HYST_COOL = "hystc"; // uint16 (PT_U16) 0.1 C (schema 2)
+// Schema 1 had one "hyst" key; it is erased with the namespace on the schema change (decision 64).
 static const char* const KEY_TDUR = "tdur";     // uint32 (PT_U32) s
 static const char* const KEY_TEN = "ten";       // uint8  (PT_U8)  1 = enabled
 static const char* const KEY_PROG = "prog";     // blob   (PT_BLOB) see packProgram()
@@ -31,7 +33,8 @@ struct Settings
 {
   int16_t targetDeci;
   bool hot;
-  uint16_t hystDeci;
+  uint16_t hystHeatDeci;
+  uint16_t hystCoolDeci;
   uint32_t durationS;
   bool timerEnabled;
   uint8_t progCount;
@@ -39,11 +42,12 @@ struct Settings
 };
 
 static const Settings DEFAULTS = {
-    CONFIG_TARGET_DEFAULT_DECI_C, CONFIG_MODE_HOT_DEFAULT, CONFIG_HYSTERESIS_DEFAULT_DECI_C,
-    CONFIG_TIMER_DURATION_DEFAULT_S, CONFIG_TIMER_ENABLED_DEFAULT, 0, {}};
+    CONFIG_TARGET_DEFAULT_DECI_C, CONFIG_MODE_HOT_DEFAULT, CONFIG_HYST_HEAT_DEFAULT_DECI_C,
+    CONFIG_HYST_COOL_DEFAULT_DECI_C, CONFIG_TIMER_DURATION_DEFAULT_S, CONFIG_TIMER_ENABLED_DEFAULT, 0, {}};
 
 static inline uint8_t keyBit(ConfigKey k) { return (uint8_t)(1u << k); }
-static const uint8_t ALL_KEYS = 0x3F; // 6 keys
+static_assert(CONFIG_KEY_PROGRAM == 6, "key masks are uint8_t and the save loop ends at CONFIG_KEY_PROGRAM");
+static const uint8_t ALL_KEYS = 0x7F; // 7 keys
 
 static Settings cur = DEFAULTS;    // values in use
 static Settings stored = DEFAULTS; // what is in flash (valid only for keys in storedKnown)
@@ -127,7 +131,8 @@ static bool keyEqual(ConfigKey key, const Settings& a, const Settings& b)
   {
   case CONFIG_KEY_TARGET: return a.targetDeci == b.targetDeci;
   case CONFIG_KEY_MODE: return a.hot == b.hot;
-  case CONFIG_KEY_HYSTERESIS: return a.hystDeci == b.hystDeci;
+  case CONFIG_KEY_HYST_HEAT: return a.hystHeatDeci == b.hystHeatDeci;
+  case CONFIG_KEY_HYST_COOL: return a.hystCoolDeci == b.hystCoolDeci;
   case CONFIG_KEY_TIMER_DURATION: return a.durationS == b.durationS;
   case CONFIG_KEY_TIMER_ENABLED: return a.timerEnabled == b.timerEnabled;
   case CONFIG_KEY_PROGRAM: return programEqual(a, b);
@@ -239,14 +244,24 @@ static void loadAll()
     else keyBad(CONFIG_KEY_MODE, KEY_HOT, "range", false);
   }
 
-  t = prefs.getType(KEY_HYST);
+  t = prefs.getType(KEY_HYST_HEAT);
   if (t == PT_INVALID) { /* missing = default, not a fallback */ }
-  else if (t != PT_U16) keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST, "type", true);
+  else if (t != PT_U16) keyBad(CONFIG_KEY_HYST_HEAT, KEY_HYST_HEAT, "type", true);
   else
   {
-    uint16_t v = prefs.getUShort(KEY_HYST, CONFIG_HYSTERESIS_DEFAULT_DECI_C);
-    if (v >= CONFIG_HYSTERESIS_MIN_DECI_C && v <= CONFIG_HYSTERESIS_MAX_DECI_C) cur.hystDeci = v;
-    else keyBad(CONFIG_KEY_HYSTERESIS, KEY_HYST, "range", false);
+    uint16_t v = prefs.getUShort(KEY_HYST_HEAT, CONFIG_HYST_HEAT_DEFAULT_DECI_C);
+    if (v >= CONFIG_HYST_HEAT_MIN_DECI_C && v <= CONFIG_HYST_HEAT_MAX_DECI_C) cur.hystHeatDeci = v;
+    else keyBad(CONFIG_KEY_HYST_HEAT, KEY_HYST_HEAT, "range", false);
+  }
+
+  t = prefs.getType(KEY_HYST_COOL);
+  if (t == PT_INVALID) { /* missing = default, not a fallback */ }
+  else if (t != PT_U16) keyBad(CONFIG_KEY_HYST_COOL, KEY_HYST_COOL, "type", true);
+  else
+  {
+    uint16_t v = prefs.getUShort(KEY_HYST_COOL, CONFIG_HYST_COOL_DEFAULT_DECI_C);
+    if (v >= CONFIG_HYST_COOL_MIN_DECI_C && v <= CONFIG_HYST_COOL_MAX_DECI_C) cur.hystCoolDeci = v;
+    else keyBad(CONFIG_KEY_HYST_COOL, KEY_HYST_COOL, "range", false);
   }
 
   t = prefs.getType(KEY_TDUR);
@@ -296,8 +311,9 @@ static void loadAll()
 
 static void printSummary(const char* state)
 {
-  Serial.printf("config: %s; target %.1f C, %s, hyst %.1f C, timer %lu s %s, program %u steps; defaults for: %s\n",
-                state, configGetTargetTemp(), cur.hot ? "HOT" : "COLD", configGetHysteresisC(),
+  Serial.printf("config: %s; target %.1f C, %s, hyst heat %.1f C cool %.1f C, timer %lu s %s, program %u steps; defaults for: %s\n",
+                state, configGetTargetTemp(), cur.hot ? "HOT" : "COLD", configGetHeatHysteresisC(),
+                configGetCoolHysteresisC(),
                 (unsigned long)cur.durationS, cur.timerEnabled ? "ON" : "OFF", (unsigned)cur.progCount,
                 fallbackText[0] ? fallbackText : "none");
 }
@@ -355,7 +371,8 @@ static const char* keyName(ConfigKey key)
   {
   case CONFIG_KEY_TARGET: return KEY_TARGET;
   case CONFIG_KEY_MODE: return KEY_HOT;
-  case CONFIG_KEY_HYSTERESIS: return KEY_HYST;
+  case CONFIG_KEY_HYST_HEAT: return KEY_HYST_HEAT;
+  case CONFIG_KEY_HYST_COOL: return KEY_HYST_COOL;
   case CONFIG_KEY_TIMER_DURATION: return KEY_TDUR;
   case CONFIG_KEY_TIMER_ENABLED: return KEY_TEN;
   case CONFIG_KEY_PROGRAM: return KEY_PROG;
@@ -384,7 +401,8 @@ static bool writeKey(ConfigKey key)
   {
   case CONFIG_KEY_TARGET: return prefs.putShort(KEY_TARGET, cur.targetDeci) == 2;
   case CONFIG_KEY_MODE: return prefs.putUChar(KEY_HOT, cur.hot ? 1 : 0) == 1;
-  case CONFIG_KEY_HYSTERESIS: return prefs.putUShort(KEY_HYST, cur.hystDeci) == 2;
+  case CONFIG_KEY_HYST_HEAT: return prefs.putUShort(KEY_HYST_HEAT, cur.hystHeatDeci) == 2;
+  case CONFIG_KEY_HYST_COOL: return prefs.putUShort(KEY_HYST_COOL, cur.hystCoolDeci) == 2;
   case CONFIG_KEY_TIMER_DURATION: return prefs.putUInt(KEY_TDUR, cur.durationS) == 4;
   case CONFIG_KEY_TIMER_ENABLED: return prefs.putUChar(KEY_TEN, cur.timerEnabled ? 1 : 0) == 1;
   case CONFIG_KEY_PROGRAM:
@@ -444,7 +462,8 @@ void configUpdate()
       {
       case CONFIG_KEY_TARGET: stored.targetDeci = cur.targetDeci; break;
       case CONFIG_KEY_MODE: stored.hot = cur.hot; break;
-      case CONFIG_KEY_HYSTERESIS: stored.hystDeci = cur.hystDeci; break;
+      case CONFIG_KEY_HYST_HEAT: stored.hystHeatDeci = cur.hystHeatDeci; break;
+      case CONFIG_KEY_HYST_COOL: stored.hystCoolDeci = cur.hystCoolDeci; break;
       case CONFIG_KEY_TIMER_DURATION: stored.durationS = cur.durationS; break;
       case CONFIG_KEY_TIMER_ENABLED: stored.timerEnabled = cur.timerEnabled; break;
       case CONFIG_KEY_PROGRAM:
@@ -511,23 +530,44 @@ ConfigStatus configSetIsHot(bool hot, ConfigSource src)
   return CONFIG_OK;
 }
 
-float configGetHysteresisC()
+float configGetHeatHysteresisC()
 {
-  return cur.hystDeci / 10.0f;
+  return cur.hystHeatDeci / 10.0f;
 }
 
-ConfigStatus configSetHysteresisC(float c, ConfigSource src)
+ConfigStatus configSetHeatHysteresisC(float c, ConfigSource src)
 {
   int32_t d;
-  ConfigStatus st = floatToDeci(c, CONFIG_HYSTERESIS_MIN_DECI_C, CONFIG_HYSTERESIS_MAX_DECI_C, src, &d);
+  ConfigStatus st = floatToDeci(c, CONFIG_HYST_HEAT_MIN_DECI_C, CONFIG_HYST_HEAT_MAX_DECI_C, src, &d);
   if (st != CONFIG_OK)
   {
     return st;
   }
-  if (d != cur.hystDeci)
+  if (d != cur.hystHeatDeci)
   {
-    cur.hystDeci = (uint16_t)d;
-    markChanged(CONFIG_KEY_HYSTERESIS, src);
+    cur.hystHeatDeci = (uint16_t)d;
+    markChanged(CONFIG_KEY_HYST_HEAT, src);
+  }
+  return CONFIG_OK;
+}
+
+float configGetCoolHysteresisC()
+{
+  return cur.hystCoolDeci / 10.0f;
+}
+
+ConfigStatus configSetCoolHysteresisC(float c, ConfigSource src)
+{
+  int32_t d;
+  ConfigStatus st = floatToDeci(c, CONFIG_HYST_COOL_MIN_DECI_C, CONFIG_HYST_COOL_MAX_DECI_C, src, &d);
+  if (st != CONFIG_OK)
+  {
+    return st;
+  }
+  if (d != cur.hystCoolDeci)
+  {
+    cur.hystCoolDeci = (uint16_t)d;
+    markChanged(CONFIG_KEY_HYST_COOL, src);
   }
   return CONFIG_OK;
 }
@@ -574,7 +614,8 @@ void configResetDefaults(ConfigSource src)
 {
   configSetTargetTemp(CONFIG_TARGET_DEFAULT_C, src);
   configSetIsHot(CONFIG_MODE_HOT_DEFAULT, src);
-  configSetHysteresisC(CONFIG_HYSTERESIS_DEFAULT_C, src);
+  configSetHeatHysteresisC(CONFIG_HYST_HEAT_DEFAULT_C, src);
+  configSetCoolHysteresisC(CONFIG_HYST_COOL_DEFAULT_C, src);
   configSetTimerDurationS(CONFIG_TIMER_DURATION_DEFAULT_S, src);
   configSetTimerEnabled(CONFIG_TIMER_ENABLED_DEFAULT, src);
   configClearProgram(src);

@@ -2,6 +2,8 @@
 // Stage 0: code moved from cooking_temperature_control.ino (decision 15).
 // Stage 4 (decision 58): status (heater, faults, BLE, timer/program finished), program view,
 // long durations as h:mm:ss, rounded temperatures, rate-limited rendering without String.
+// Decisions 62-64 (cooling mode): HEAT/COOL labels, "<MODE> ON/OFF" output line, TOO COLD and
+// WRONG DIR faults; negative temperatures use the same rounding and width fallback.
 // This module never switches a relay and never writes a setting.
 #include <SPI.h>
 #include <TFT_eSPI.h>
@@ -32,7 +34,7 @@ static const int ROW_TOP_LABEL_Y = 12;   // font 2, program view only ("STEP")
 static const int ROW_LINE1_Y = 35;       // font 4: timer ON / program step x/N (unchanged)
 static const int ROW_TARGET_Y = 38;      // font 6: target value (unchanged)
 static const int ROW_LINE2_Y = 85;       // font 4: time (unchanged)
-static const int ROW_MODE_Y = 88;        // font 4: HOT/COLD (unchanged)
+static const int ROW_MODE_Y = 88;        // font 4: HEAT/COOL (position unchanged)
 static const int ROW_BOTTOM_Y = 114;     // font 2: timer/program status, heater state
 static const int ROW_FAULT_Y = 100;      // font 2: fault text (current column)
 static const int ROW_BLE_Y = 118;        // font 2: BLE status (current column)
@@ -113,15 +115,27 @@ static void formatTemp(TFT_eSprite& spr, float t, bool decimal, char* buf, size_
   snprintf(buf, n, "%s%ld", (deci < 0 && whole != 0) ? "-" : "", whole);
 }
 
-// Active faults from the safety status bits, in priority order. Returns the count.
+// Most faults that can be active at once (OVERHEAT, TOO COLD, WRONG DIR, S1/S2, DISAGREE, NO READING).
+static const uint8_t MAX_FAULTS = 6;
+
+// Active faults from the safety status bits, in priority order (decision 64:
+// OVERHEAT > TOO COLD > WRONG DIR > S1/S2 FAULT > DISAGREE > NO READING). Returns the count.
 static uint8_t collectFaults(uint16_t bits, const char* out[], uint8_t maxOut)
 {
   uint8_t count = 0;
-  const char* list[4];
+  const char* list[MAX_FAULTS];
 
   if (bits & SAFETY_STATUS_OVERTEMP_LOCKOUT)
   {
     list[count++] = "OVERHEAT";
+  }
+  if (bits & SAFETY_STATUS_UNDERTEMP_LOCKOUT)
+  {
+    list[count++] = "TOO COLD";
+  }
+  if (bits & SAFETY_STATUS_WRONG_DIRECTION)
+  {
+    list[count++] = "WRONG DIR";
   }
   bool s1 = (bits & SAFETY_STATUS_SENSOR1_FAULT) != 0;
   bool s2 = (bits & SAFETY_STATUS_SENSOR2_FAULT) != 0;
@@ -257,19 +271,23 @@ static void renderTargetTemp(bool programRunning, uint16_t statusBits)
 
   if (!isBlinkHidden(TARGET_MODE, programRunning))
   {
+    // Decision 64: mode labels HEAT/COOL (were HOT/COLD); same colours and position.
     sprTarget.setTextColor(hot ? TFT_RED : TFT_CYAN, uiBackgroundColor);
-    sprTarget.drawString(hot ? "HOT" : "COLD", COL_WIDTH / 2, ROW_MODE_Y, 4);
+    sprTarget.drawString(hot ? "HEAT" : "COOL", COL_WIDTH / 2, ROW_MODE_Y, 4);
   }
 
-  if (statusBits & SAFETY_STATUS_HEATER_ON)
+  // Decision 62/64: one relay; bit 4 = relay ON in HEAT, bit 5 = relay ON in COOL. The line shows
+  // the selected mode with the output state.
+  bool outputOn = (statusBits & (SAFETY_STATUS_HEATER_ON | SAFETY_STATUS_COOLER_ON)) != 0;
+  if (outputOn)
   {
-    sprTarget.setTextColor(TFT_ORANGE, uiBackgroundColor);
-    sprTarget.drawString("HEAT ON", COL_WIDTH / 2, ROW_BOTTOM_Y, 2);
+    sprTarget.setTextColor(hot ? TFT_ORANGE : TFT_CYAN, uiBackgroundColor);
+    sprTarget.drawString(hot ? "HEAT ON" : "COOL ON", COL_WIDTH / 2, ROW_BOTTOM_Y, 2);
   }
   else
   {
     sprTarget.setTextColor(TFT_LIGHTGREY, uiBackgroundColor);
-    sprTarget.drawString("HEAT OFF", COL_WIDTH / 2, ROW_BOTTOM_Y, 2);
+    sprTarget.drawString(hot ? "HEAT OFF" : "COOL OFF", COL_WIDTH / 2, ROW_BOTTOM_Y, 2);
   }
 
   sprTarget.pushSprite(COL_WIDTH + CONTENT_START_X, CONTENT_START_Y);
@@ -292,13 +310,15 @@ static void renderCurrentTemp(uint16_t statusBits, unsigned long now)
   else
   {
     formatTemp(sprCurrent, temp, true, buf, sizeof(buf));
-    bool overTemp = (statusBits & SAFETY_STATUS_OVERTEMP_LOCKOUT) != 0;
-    sprCurrent.setTextColor(overTemp ? TFT_RED : TFT_WHITE, uiBackgroundColor);
+    // Red during the over-temperature or the under-temperature (hard min) lockout.
+    bool limitLockout =
+        (statusBits & (SAFETY_STATUS_OVERTEMP_LOCKOUT | SAFETY_STATUS_UNDERTEMP_LOCKOUT)) != 0;
+    sprCurrent.setTextColor(limitLockout ? TFT_RED : TFT_WHITE, uiBackgroundColor);
     sprCurrent.drawString(buf, COL_WIDTH / 2, SPR_HEIGHT / 2, 6);
   }
 
-  const char* faults[4];
-  uint8_t faultCount = collectFaults(statusBits, faults, 4);
+  const char* faults[MAX_FAULTS];
+  uint8_t faultCount = collectFaults(statusBits, faults, MAX_FAULTS);
   if (faultCount > 0)
   {
     sprCurrent.setTextColor(TFT_RED, uiBackgroundColor);
