@@ -281,3 +281,15 @@ Entry format:
 - Result: Compiled, tools/build.ps1 exit 0, 676697 bytes (51%), globals 36624 (11%), no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST; notes N1 press during short beep consumed, N2 second alarm ~10 s after one sensor unplugged (stale bit), N3 pause+BLE 0+resume gives a no-timer run, N4 one SW3 tap in a no-timer run arms 1 s, N5 ble_spec note on START at 00:00 pending (ble-service), N6 START past target beeps at once, N7 AGENTS.md buzzer.* row (human), N8 settings.json not committed
 - Verified: compile. Assumed: buzzer timings, boot grace, re-arm 10 s. Unknown: device behaviour, GPIO21 on header
 - Open items: upload (human approved; port to confirm); bench A1-A28
+
+## 2026-12-08 — Upload of develop (c3f3313, alerts/buzzer/blink) to the board
+- Delegated to: build-runner. Human approved ("מאשרת צריבה", "COM13 מאושר"). Binary from the exit-0 compile (676697 bytes); upload tools/upload.ps1 -Port COM13 -Confirmed exit 0, all hashes verified, reset via RTS
+- Commits: 64a9539 (feature), merge c3f3313 into develop; main untouched
+- Unknown: device behaviour. Open items: bench A1-A28 and K1-K22 (no appliance); qa N1/N2/N4 behaviours for the human to accept or change; AGENTS.md buzzer.* row (human)
+
+## 2026-12-08 — Human bench report on develop c3f3313
+- Human: buzzer, cooling (after the 5 min min OFF) and heating to target "work". Recorded in test_plan Results log
+- Buzzer wiring lesson: the GPIO21 -> 270 Ohm -> base series resistor was missing at first (only 100K base->GND); without it the buzzer did not sound
+- Verified (human, device): items above. Unknown: remaining K/A steps, CH1, BLE hysteresis characteristics
+- Open items: remaining bench steps; human merges develop -> main; AGENTS.md buzzer.* row and CLAUDE.md step 11 (human files); .claude/settings.json uncommitted
+- 2026-12-08 (later): human reports the remaining bench tests pass except edge cases (not run). Asked to push the docs and move to the BLE part next
