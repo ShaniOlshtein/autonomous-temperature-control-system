@@ -166,6 +166,21 @@ R4. Hold SW5 through RESET and about 0.5 s after boot, release: no START, relay 
 R5. During a BLE program: short SW5 => "Cooking: manual START refused"; hold >= 1.2 s => program and cooking stop, black background, header "Timer".
 R6. Rounding at >= 100 °C: NOT tested on the bench (never heat a sensor above 100 °C).
 
+## External START/STOP button (decision 61, GPIO13 to GND), NO heater
+Wiring check first (USB unplugged): multimeter continuity between the two chosen diagonal legs beeps only while the button is pressed.
+X1. Boot with the button not pressed: relay OFF, no "Ext button" lines.
+X2. Wait >= 1 s, press about 0.3 s while stopped: "Ext button: pressed", "Ext button: released", "Ext button short press: START"; cooking starts.
+X3. While cooking hold >= 1.5 s: "Ext button long press: STOP" at about 1.2 s while still held, relay OFF; release => nothing.
+X4. Hold 2 s while stopped, release: STOP only, never START, no click.
+X5. Release and re-press within about 0.2 s: "Ext button release ignored (START not armed)". After 1 s a short press STARTs.
+X6. Hold the button through reset/power-up and 3 s after: relay OFF, board boots normally, one STOP, no START on release.
+X7. Jumper GPIO13 to GND, power up, 1 min: relay OFF, no START; a SW5 short press is ignored while jumpered (expected, qa N2); removing the jumper does not START.
+X8. Both sources (only if SW5 registers): hold ext + tap SW5, release ext => no START; press both together, release both => no START.
+X9. During a BLE program: ext short press changes nothing; ext hold 1.2 s stops the program, relay OFF.
+X10. BLE disconnect while cooking: control continues; ext hold still STOPs.
+X11. If the button sits on a long cable: 5 min idle near relay switching, no spurious "Ext button: pressed". If any: 10 kOhm to 3.3V and/or 100 nF to GND (docs/hardware.md).
+Known limitation (qa N1): a contact dropout >= 40 ms during a hold looks like a release (brief START, then STOP if still held).
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).

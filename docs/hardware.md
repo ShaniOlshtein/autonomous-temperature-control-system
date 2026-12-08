@@ -32,7 +32,7 @@ Rows marked **(general ESP32-S3 knowledge)** are NOT from the LilyGO files: veri
 | 10 | ADC1_CH9, SPI_CS, touch10. On the header per the official schematic (see "Relay module") | **used**: relay module IN1, channel 1 = heater (`RELAY_HEATER_PIN`), CONFIRMED (decision 42) |
 | 11 | ADC2_CH0, SPI_D, touch11. On the header per the official schematic (see "Relay module") | **used**: relay module IN2, channel 2, UNUSED output, always inactive (`RELAY_COOLER_PIN`), CONFIRMED (decision 42) |
 | 12 | ADC2_CH1, SPI_CLK, touch12 | free on the official pinmap, but a third-party site marks GPIO12 as flash clock: avoid for relays until verified |
-| 13 | ADC2_CH2, SPI_Q, touch13 | free |
+| 13 | ADC2_CH2, SPI_Q (general-purpose SPI2/FSPI, not the flash bus), touch13. On the header per the official schematic (see "5V supply for the relay module") | **used**: external START/STOP button to GND, digital input with internal pull-up (`START_STOP_BUTTON_PIN`), CONFIRMED (decision 61) |
 | 16 | ADC2_CH5; touch INT on the Touch variant | free on the non-touch board |
 | 17 | I2C SCL / U1TXD, ADC2_CH6 | free (reserved for I2C by convention) |
 | 18 | I2C SDA / U1RXD, ADC2_CH7 | free (reserved for I2C by convention) |
@@ -88,6 +88,16 @@ Analysis: with only channel 1 ever ON, the module draws about 185 mA (coil) + 15
 - Optional, recommended: a **10 kOhm pull-down** from IN1 and from IN2 to GND, so the input is defined LOW even if the GPIO floats.
 - **Verification is the bench test** (LED / voltmeter on IN1/IN2 and listening for the relay, no load): the relay stays OFF through power-up, through the reset button, through holding BOOT, and during/after an upload.
 
+## External START/STOP button (decision 61, human-approved)
+- Part (given by the human): 4-leg tactile push button "WJW 14". Each pair of legs is connected internally; the human wires **two diagonal legs**, which are always the switched pair.
+- Wiring: GPIO13 <-> button <-> GND. No external resistor.
+- Firmware: `pinMode(START_STOP_BUTTON_PIN, INPUT_PULLUP)`; pressed = `START_STOP_BUTTON_ACTIVE_LEVEL` (LOW). Digital input only (GPIO13 is ADC2_CH2; never read as analog, so the ADC2/WiFi conflict does not apply).
+- Function: same as ADKeyboard SW5 (decision 61); SW5 keeps working too. The button only requests START/STOP through the input path; it never switches a relay.
+- GPIO13 is not a strapping pin (strapping pins 0, 3, 45, 46): **general ESP32-S3 knowledge, verify against the Espressif datasheet**. As an input, holding the button during reset/boot does not change the boot mode.
+- GPIO13 has an internal pull-up (weak, typically tens of kOhm; exact value unknown): **general ESP32-S3 knowledge, verify against the Espressif datasheet**.
+- Long wires (for example to a button on an enclosure) can pick up noise with only the weak internal pull-up and cause false presses. If that happens on the bench, add an external **10 kOhm pull-up from GPIO13 to 3.3V** and/or a **100 nF capacitor from GPIO13 to GND**. Debouncing is done in firmware (`input.*`).
+- Bench test: the input reads not pressed (HIGH) at rest and pressed (LOW) only while the button is held. If it reads pressed all the time or never, the wrong pair of legs is wired.
+
 ## Before connecting mains (prerequisites, decision 43)
 Software cannot certify any of this. Until every item is done and the human gives explicit approval, nothing is connected to COM/NO (tests with LED / voltmeter only).
 1. Human's explicit approval to connect the appliance / enable a real output.
@@ -103,3 +113,4 @@ Software cannot certify any of this. Until every item is done and the human give
 ## Current wiring (from README)
 - ADKeyboard OUT -> GPIO2 (ADC, 11 dB). Decoded ranges: SW1 0-300, SW2 301-950, SW3 951-2250 (about 1703 measured 2026-11-22), SW4 2251-3000 (about 2790 measured 2026-11-22; about 2664 earlier), SW5 3001-3400, no button above 3400.
 - 2x DS18B20: VDD -> 3.3V, GND -> GND, DQ -> GPIO3 (shared), one 4.7k pull-up between DQ and 3.3V.
+- External START/STOP button (decision 61): GPIO13 -> button (two diagonal legs) -> GND, internal pull-up, active LOW.

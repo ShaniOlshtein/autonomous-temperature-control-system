@@ -25,3 +25,9 @@
 // Bench-check with an LED / voltmeter only (no load, decision 43): relay must stay OFF through power-up, reset and BOOT.
 #define RELAY_ACTIVE_LEVEL    HIGH
 #define RELAY_INACTIVE_LEVEL  ((RELAY_ACTIVE_LEVEL == HIGH) ? LOW : HIGH)
+
+// ---- External START/STOP button (CONFIRMED by the human, decision 61; details in docs/hardware.md)
+// 4-leg tactile button, two diagonal legs: GPIO13 <-> GND. No external resistor: use pinMode(START_STOP_BUTTON_PIN, INPUT_PULLUP).
+// Digital input only (GPIO13 is ADC2_CH2; it is never read as analog). Same function as ADKeyboard SW5; SW5 keeps working.
+#define START_STOP_BUTTON_PIN           13   // external START/STOP button to GND, INPUT_PULLUP, active LOW (decision 61)
+#define START_STOP_BUTTON_ACTIVE_LEVEL  LOW  // pressed = LOW; never hardcode the level elsewhere
