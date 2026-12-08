@@ -24,7 +24,14 @@ void displayUiInit();
 // G4: if TIMER_VALUE is selected while the timer is OFF (switched OFF by BLE or a reset), moves the
 // selection to TIMER_POWER. Then toggles the visibility of the selected field every
 // SELECTION_BLINK_MS and requests a render on each toggle.
+// Decision 66 (option A): while cooking there is no blink (the selected field stays visible),
+// except for 5 s after the last displayUiNoteUserActivity(); a START closes that window at once.
+// When stopped it blinks as before.
 void displayUiUpdateBlink();
+
+// Decision 66: called by input.* on an accepted navigation or edit press (SW1-SW4, long-press
+// repeats). While cooking it allows the selection blink for the next 5 s.
+void displayUiNoteUserActivity();
 
 // First syncs the background colour with timerIsCookingActive() (calls displayUiSetCookingColor()
 // only if the cooking state changed without a button, e.g. the timer reached 0; E4).
@@ -36,6 +43,9 @@ void displayUiRedrawIfNeeded();
 // (E11) or at once after a selection change, a blink toggle or a static redraw. No String objects.
 // While a program runs: the timer column shows step x/N, step remaining and HOLDING/TO TARGET,
 // and the target column shows the step target (no blinking: button edits are ignored then).
+// Decision 66: with the relay OFF, no fault and thermostatIsTargetReached(), the target status line
+// shows "AT TARGET OFF" (green; "AT TARGET" if it does not fit). While cooking with the timer ON
+// but timerIsCountdownArmed() false ("no timer" run), the time row shows "--:--".
 // Stage 3 (decision 52): while bleServiceGetPairingPasskey() is true, shows a full-screen
 // pairing PIN overlay instead (drawn only when it appears or the passkey changes) with a compact
 // "ERR: <fault>" line that is redrawn when the fault changes; when the overlay ends, the static UI

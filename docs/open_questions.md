@@ -6,7 +6,7 @@ Answered questions move to `docs/decisions.md`. The Lead keeps this file current
 Answered by the human (decision 42): relay module, active level HIGH (jumper H), channel 1 = heater COM/NO on GPIO10, channel 2 (GPIO11) unused; GPIO10/11 are on the header (official schematic, docs/hardware.md).
 Filled with ASSUMED defaults (decisions 44-46); the human confirms them explicitly before any heater is connected:
 1. **Appliance details (still open, human will send)**: power (W), current, its own thermostat, does it heat as soon as it is plugged in. Needed before the heater approval, not for bench tests.
-2. **Cooling**: answered (decisions 62-65): one controlled relay on CH2 (GPIO11) for heater OR cooler, CH1 unused. Still open: why CH1 does not work for the human (faulty relay?), and the function of the module input-side COM pin (continuity check against DC-/DC+ with the module unpowered; not connected until then).
+2. **Cooling**: answered (decisions 62-65): one controlled relay on CH2 (GPIO11) for heater OR cooler, CH1 unused. Still open: why CH1 does not work for the human (faulty relay?). Input-side COM: answered by the human 2026-12-08 (COM -> board GND, the control-circuit return for CH1/CH2).
 3. **Hard limits**: ASSUMED 105 °C max, 30 s min ON / 30 s min OFF (decision 44) — human approval required before a heater is connected.
 4. **Ranges, sensors, timer, boot**: ASSUMED in decisions 45-46 (A5-A8).
 5. **5V supply for the relay module**: recommendation in docs/hardware.md (separate 5V >= 1 A supply with common GND for the final build). Human to decide before the final build.

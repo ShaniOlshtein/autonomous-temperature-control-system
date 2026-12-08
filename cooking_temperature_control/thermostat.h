@@ -30,3 +30,12 @@ void thermostatUpdate();
 
 // The request computed by the last thermostatUpdate(). THERMOSTAT_OFF_NOW before the first call.
 ThermostatRequest thermostatGetRequest();
+
+// Decision 66 ("target reached, power off" message and the short beep). True while cooking, the
+// hysteresis OFF threshold was crossed (HEAT avg >= target, COOL avg <= target) and the relay is
+// OFF (it may go OFF up to SAFETY_MIN_ON_MS later), and no lockout / wrong-direction fault is
+// latched. Stays true while the temperature drifts inside the band with the relay OFF. False when
+// the ON threshold is reached again, when the relay is ON, when cooking stops, on a fault, on a
+// mode change and when the effective target changes (edit or next program step). Read only:
+// never affects the request. Call after safetyUpdate() for the current pass.
+bool thermostatIsTargetReached();

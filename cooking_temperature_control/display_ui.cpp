@@ -4,6 +4,9 @@
 // long durations as h:mm:ss, rounded temperatures, rate-limited rendering without String.
 // Decisions 62-64 (cooling mode): HEAT/COOL labels, "<MODE> ON/OFF" output line, TOO COLD and
 // WRONG DIR faults; negative temperatures use the same rounding and width fallback.
+// Decision 66: no selection blink while cooking except for SELECTION_BLINK_COOKING_MS after a
+// navigation/edit press; "AT TARGET OFF" status when the relay went OFF at the target; "--:--"
+// for a cooking run without a countdown ("no timer", START at 00:00).
 // This module never switches a relay and never writes a setting.
 #include <SPI.h>
 #include <TFT_eSPI.h>
@@ -18,6 +21,7 @@
 #include "safety.h"
 #include "program.h"
 #include "ble_service.h"
+#include "thermostat.h"
 
 // 1. Screen dimensions
 static const int SCREEN_WIDTH = 320;
@@ -66,6 +70,13 @@ static SelectionField selectedField = TIMER_POWER;
 static bool selectedFieldVisible = true;
 static unsigned long lastBlinkMillis = 0;
 static const unsigned long SELECTION_BLINK_MS = 400;
+// Decision 66 (option A): while cooking the selection blinks only this long after the last
+// navigation/edit press (displayUiNoteUserActivity()); otherwise the selected field stays visible.
+static const unsigned long SELECTION_BLINK_COOKING_MS = 5000;
+static unsigned long userActivityMillis = 0;
+static bool userActivityWindowOpen = false;
+// Cooking state seen by the last displayUiUpdateBlink(); a START closes the blink window at once.
+static bool blinkCookingSeen = false;
 static bool renderRequested = true;
 static unsigned long lastRenderMillis = 0;
 // BLE pairing passkey overlay (decision 52). While shown, it covers the whole screen and the
@@ -225,9 +236,19 @@ static void renderTimer(bool programRunning)
 
     if (isOn && !isBlinkHidden(TIMER_VALUE, false))
     {
-      formatDuration((uint32_t)timerGetRemainingSeconds(), buf, sizeof(buf));
-      sprTimer.setTextColor(TFT_WHITE, uiBackgroundColor);
-      sprTimer.drawString(buf, COL_WIDTH / 2, ROW_LINE2_Y, 4);
+      // Decision 66: a cooking run without a countdown (START with the timer at 00:00) shows
+      // "--:--" so it does not look like counting. Stopped: the editable value as before.
+      if (timerIsCookingActive() && !timerIsCountdownArmed())
+      {
+        sprTimer.setTextColor(TFT_LIGHTGREY, uiBackgroundColor);
+        sprTimer.drawString("--:--", COL_WIDTH / 2, ROW_LINE2_Y, 4);
+      }
+      else
+      {
+        formatDuration((uint32_t)timerGetRemainingSeconds(), buf, sizeof(buf));
+        sprTimer.setTextColor(TFT_WHITE, uiBackgroundColor);
+        sprTimer.drawString(buf, COL_WIDTH / 2, ROW_LINE2_Y, 4);
+      }
     }
 
     if (timerIsFinished())
@@ -279,10 +300,23 @@ static void renderTargetTemp(bool programRunning, uint16_t statusBits)
   // Decision 62/64: one relay; bit 4 = relay ON in HEAT, bit 5 = relay ON in COOL. The line shows
   // the selected mode with the output state.
   bool outputOn = (statusBits & (SAFETY_STATUS_HEATER_ON | SAFETY_STATUS_COOLER_ON)) != 0;
+  // Decision 66: faults keep priority over the "target reached, power off" message.
+  const char* anyFault[1];
+  bool faultActive = collectFaults(statusBits, anyFault, 1) > 0;
   if (outputOn)
   {
     sprTarget.setTextColor(hot ? TFT_ORANGE : TFT_CYAN, uiBackgroundColor);
     sprTarget.drawString(hot ? "HEAT ON" : "COOL ON", COL_WIDTH / 2, ROW_BOTTOM_Y, 2);
+  }
+  else if (!faultActive && thermostatIsTargetReached())
+  {
+    const char* msg = "AT TARGET OFF";
+    if (sprTarget.textWidth(msg, 2) > TEXT_MAX_WIDTH)
+    {
+      msg = "AT TARGET";
+    }
+    sprTarget.setTextColor(TFT_GREEN, uiBackgroundColor);
+    sprTarget.drawString(msg, COL_WIDTH / 2, ROW_BOTTOM_Y, 2);
   }
   else
   {
@@ -498,12 +532,45 @@ void displayUiUpdateBlink()
   }
 
   unsigned long now = millis();
+
+  // Decision 66 (option A): a START (from any source) closes the blink window at once.
+  bool cooking = timerIsCookingActive();
+  if (cooking && !blinkCookingSeen)
+  {
+    userActivityWindowOpen = false;
+  }
+  blinkCookingSeen = cooking;
+
+  // The window closes after SELECTION_BLINK_COOKING_MS (also avoids a millis() wrap re-opening it).
+  if (userActivityWindowOpen && now - userActivityMillis >= SELECTION_BLINK_COOKING_MS)
+  {
+    userActivityWindowOpen = false;
+  }
+
+  if (cooking && !userActivityWindowOpen)
+  {
+    // No blink while cooking: keep the selected field visible.
+    if (!selectedFieldVisible)
+    {
+      selectedFieldVisible = true;
+      renderRequested = true;
+    }
+    lastBlinkMillis = now;
+    return;
+  }
+
   if (now - lastBlinkMillis >= SELECTION_BLINK_MS)
   {
     lastBlinkMillis = now;
     selectedFieldVisible = !selectedFieldVisible;
     renderRequested = true;
   }
+}
+
+void displayUiNoteUserActivity()
+{
+  userActivityMillis = millis();
+  userActivityWindowOpen = true;
 }
 
 void displayUiRedrawIfNeeded()

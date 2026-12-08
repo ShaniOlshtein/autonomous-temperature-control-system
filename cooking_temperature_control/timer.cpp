@@ -3,6 +3,7 @@
 // Stage 1 (decision 45): E4 (timer at 0 stops cooking, sets "finished") and E3 (timer ON while
 // cooking restarts the one-second timestamp).
 // Stage 3 (decision 53 N4): a non-button duration change clamps the remaining time (see below).
+// Decision 66: START (or timer ON) with 00:00 = "no timer" run; E4 fires only while armed.
 // This module never calls display code.
 #include <Arduino.h>
 #include "timer.h"
@@ -14,6 +15,10 @@ static uint32_t remainingSeconds = 0;   // valid while cookingActive; set from t
 static bool cookingActive = false;
 static bool timerFinished = false;
 static bool lastEnabled = false;        // for the E3 OFF->ON edge (any writer)
+// Decision 66: true while cooking with a countdown that counts (or is paused by disabling the
+// timer). False in a "no timer" run (START or timer ON with 00:00) and while stopped. E4 fires
+// only while armed.
+static bool countdownArmed = false;
 static uint32_t lastSeenDurationS = 0;  // duration setting last seen by this module (N4)
 
 // Decision 53 N4: a duration change made by any writer other than timerAddSeconds() (BLE,
@@ -46,15 +51,30 @@ void timerUpdate()
 
   // E3: the timer became enabled while cooking (button or any other writer): the current second
   // starts now.
+  // Decision 66: switched ON with 00:00 = no timer (not armed); with time left = armed.
   if (enabledEdge && cookingActive)
   {
     previousMillis = millis();
+    countdownArmed = (remainingSeconds > 0);
   }
 
   // The manual timer does not run while a program runs (decision 50).
   if (!cookingActive || !enabled || programIsRunning())
   {
     return;
+  }
+
+  // Decision 66: time added (button edit) during a "no timer" run starts the countdown now.
+  if (!countdownArmed && remainingSeconds > 0)
+  {
+    countdownArmed = true;
+    previousMillis = millis();
+    Serial.printf("Timer: countdown started (%lu s)\n", (unsigned long)remainingSeconds);
+  }
+
+  if (!countdownArmed)
+  {
+    return; // "no timer" run: cooking continues until STOP
   }
 
   if (remainingSeconds > 0)
@@ -68,12 +88,13 @@ void timerUpdate()
     }
   }
 
-  // E4: the timer is ON and no time is left => cooking stops.
-  // ASSUMPTION (Stage 1, kept): this also applies when START is pressed with the timer ON at 00:00,
-  // or the time is edited down to 0 while cooking.
+  // E4: the countdown is armed and no time is left => cooking stops. Decision 66: this applies
+  // when it counts down to 0 and when the remaining time is edited down to 0 (buttons, or the N4
+  // clamp after a BLE duration of 0) while armed; NOT to START at 00:00 (that run is never armed).
   if (remainingSeconds == 0)
   {
     cookingActive = false;
+    countdownArmed = false;
     timerFinished = true;
     Serial.println("Timer finished: cooking stopped");
   }
@@ -129,8 +150,19 @@ void timerSetCookingActive(bool active)
     remainingSeconds = configGetTimerDurationS(); // START: remaining = duration (decision 50)
     lastSeenDurationS = remainingSeconds;
     timerFinished = false;
+    // Decision 66: START with the timer ON at 00:00 = no timer.
+    countdownArmed = configGetTimerEnabled() && remainingSeconds > 0;
+  }
+  if (!active)
+  {
+    countdownArmed = false;
   }
   cookingActive = active;
+}
+
+bool timerIsCountdownArmed()
+{
+  return countdownArmed;
 }
 
 void timerInitializeForCooking()

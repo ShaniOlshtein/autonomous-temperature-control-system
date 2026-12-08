@@ -36,7 +36,7 @@ Rows marked **(general ESP32-S3 knowledge)** are NOT from the LilyGO files: veri
 | 16 | ADC2_CH5; touch INT on the Touch variant | free on the non-touch board |
 | 17 | I2C SCL / U1TXD, ADC2_CH6 | free (reserved for I2C by convention) |
 | 18 | I2C SDA / U1RXD, ADC2_CH7 | free (reserved for I2C by convention) |
-| 21 | touch RES on the Touch variant | free on the non-touch board |
+| 21 | touch RES on the Touch variant | **used**: active buzzer via BC547 low-side switch (`BUZZER_PIN`), CONFIRMED (decision 66). Non-touch board only |
 | 43, 44 | UART0 TX/RX, also on the 4-pin JST | free when CDC On Boot is enabled |
 
 Power pins on the headers: 3V, 5V, GND. GPIO levels are **3.3V**, low current.
@@ -64,9 +64,13 @@ Channel mapping (decision 65; ONE controlled relay per decision 62):
 Reason for CH2 (decision 65): the human said only channel 2 will work for her; the cause (CH1 faulty, or the socket wired to CH2) was not stated: **unknown**.
 
 Wiring (low-voltage side, unchanged by decision 65):
-- Module DC+ -> 5V (see "5V supply for the relay module"), module DC- -> GND.
-- Module CH1 -> GPIO10, CH2 -> GPIO11.
-- Module input-side **COM** pin: function **UNKNOWN** (it may be a common for the optocoupler inputs, tied to DC+ or DC-, or used with the H/L jumper; not verified). **Do not connect it** until it is checked with a continuity meter against DC- and DC+ (module unpowered) and the result is recorded here. This input-side COM is not the relay contact COM on the load side.
+- Module DC+ -> 5V (see "5V supply for the relay module").
+- Module DC- -> GND.
+- Module COM (input side) -> board GND.
+- Module CH1 -> GPIO10 (unused, always inactive).
+- Module CH2 -> GPIO11 (the controlled relay).
+- Input-side **COM** = return of the CH1/CH2 control circuit (optocoupler input); connect it to the board GND (source: the human, 2026-12-08; document not named). Consistent with the H jumper (high-level trigger): a HIGH on CHx drives current from CHx through the opto input to COM. This input-side COM is not the relay contact COM on the load side.
+- Safety precheck before the first power-up (module unpowered, continuity meter): COM<->DC+ must **NOT** beep (if it beeps, do not connect COM to GND: it would short 5V); COM<->DC- may beep (same ground).
 - The board GND and the module GND are **common** (one shared GND), also when the module has its own 5V supply.
 - Load side (COM/NO): nothing connected until the human's explicit approval (decision 43); see "Before connecting mains".
 
@@ -104,6 +108,20 @@ Analysis: with only one channel ever ON (CH2 since decision 65), the module draw
 - Long wires (for example to a button on an enclosure) can pick up noise with only the weak internal pull-up and cause false presses. If that happens on the bench, add an external **10 kOhm pull-up from GPIO13 to 3.3V** and/or a **100 nF capacitor from GPIO13 to GND**. Debouncing is done in firmware (`input.*`).
 - Bench test: the input reads not pressed (HIGH) at rest and pressed (LOW) only while the button is held. If it reads pressed all the time or never, the wrong pair of legs is wired.
 
+## Buzzer (decision 66)
+- Part: active buzzer (has its own oscillator): plain digital ON/OFF, no PWM/tone. `BUZZER_ACTIVE_LEVEL` HIGH = buzzing; `BUZZER_INACTIVE_LEVEL` derived, in `pins.h`.
+- Final wiring (NPN low-side switch):
+  - Buzzer "+" -> 5V.
+  - Buzzer other leg -> BC547 **collector**.
+  - BC547 **emitter** -> GND.
+  - GPIO21 -> about **1 kOhm** (4 x 270 Ohm in series) -> BC547 **base**. A single 270 Ohm is acceptable (about 10 mA from the GPIO).
+  - **100 kOhm** from base -> GND (keeps the transistor OFF while GPIO21 floats at boot/reset).
+- BC547 pinout: **C-B-E** with the flat side facing you, legs down (general knowledge; check the maker's datasheet for the exact part).
+- Substitutes: BC337, BC548, BC549, BC550 (NPN) also work. BC327, BC556, BC557, BC558 are **PNP** and do NOT fit this circuit.
+- Boot state: GPIO21 is not a strapping pin (strapping pins 0, 3, 45, 46: general ESP32-S3 knowledge, verify against the Espressif datasheet). With the 100 kOhm base pull-down the buzzer stays silent until firmware drives the pin HIGH; firmware drives it to `BUZZER_INACTIVE_LEVEL` as early as possible in `setup()`. Exact reset/boot pull state of GPIO21: not verified from the datasheet; the bench test confirms it (silent through power-up, reset, BOOT and upload).
+- The buzzer current flows from 5V through the transistor, not through the GPIO. Buzzer current: unknown (check the buzzer's datasheet; a typical small active buzzer is well within the BC547 rating).
+- Header: GPIO21 must be broken out on the human's board (non-touch variant). **Fallback pin: GPIO16** if 21 is not on her header (same notes: non-strapping, touch INT only on the Touch variant).
+
 ## Before connecting mains (prerequisites, decision 43)
 Software cannot certify any of this. Until every item is done and the human gives explicit approval, nothing is connected to COM/NO (tests with LED / voltmeter only).
 1. Human's explicit approval to connect the appliance / enable a real output.
@@ -120,3 +138,4 @@ Software cannot certify any of this. Until every item is done and the human give
 - ADKeyboard OUT -> GPIO2 (ADC, 11 dB). Decoded ranges: SW1 0-300, SW2 301-950, SW3 951-2250 (about 1703 measured 2026-11-22), SW4 2251-3000 (about 2790 measured 2026-11-22; about 2664 earlier), SW5 3001-3400, no button above 3400.
 - 2x DS18B20: VDD -> 3.3V, GND -> GND, DQ -> GPIO3 (shared), one 4.7k pull-up between DQ and 3.3V.
 - External START/STOP button (decision 61): GPIO13 -> button (two diagonal legs) -> GND, internal pull-up, active LOW.
+- Active buzzer (decision 66): buzzer "+" -> 5V, other leg -> BC547 collector, emitter -> GND; GPIO21 -> about 1 kOhm -> base; 100 kOhm base -> GND. Active HIGH.

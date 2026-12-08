@@ -9,15 +9,21 @@
 // timerAddSeconds() (BLE, reset to defaults) while cooking, the remaining time stays unchanged
 // unless it is above the new duration; then remaining = new duration. Detected by polling the
 // setting in timerUpdate(), timerGetRemainingSeconds() and timerAddSeconds() (loop task only).
-// With the timer ON, a new duration of 0 therefore stops cooking in the next timerUpdate() (E4).
+// With the countdown armed, a new duration of 0 therefore stops cooking in the next timerUpdate() (E4).
+// Decision 66 ("no timer" run): START with the timer ON and 00:00, or switching the timer ON at
+// 00:00 while cooking, does NOT arm the countdown: cooking runs on the thermostat/safety rules until
+// STOP. Time added by a button edit during such a run arms the countdown from that moment (a BLE
+// duration write never raises the remaining time, N4, so it does not arm it). Once armed, reaching
+// 0 (counted down or edited down) stops cooking as before.
 // This module never calls display code.
 #include <stdint.h>
 
 // Counts the remaining time down one second every 1000 ms while cooking is active, the timer is
-// enabled (config setting) and no program runs. When the timer is enabled and the remaining time
-// is 0 while cooking (counted down to 0, or started / edited down to 0), cooking stops and the
-// "timer finished" flag is set (E4). Detects the enabled OFF->ON edge from ANY writer (buttons,
-// BLE) and then restarts the one-second timestamp if cooking is active (E3).
+// enabled (config setting), the countdown is armed and no program runs. When armed and the
+// remaining time is 0 (counted down to 0, or edited down to 0), cooking stops and the "timer
+// finished" flag is set (E4). Detects the enabled OFF->ON edge from ANY writer (buttons, BLE),
+// restarts the one-second timestamp if cooking is active (E3) and arms the countdown only if time
+// is left (decision 66).
 void timerUpdate();
 
 // True when the timer is switched ON (returns configGetTimerEnabled()).
@@ -43,7 +49,8 @@ bool timerIsCookingActive();
 // Sets the cooking state only; the caller must then update the display itself (display_ui also
 // detects the change itself in displayUiRedrawIfNeeded()).
 // Inactive -> active (START): remaining = configGetTimerDurationS() and the "timer finished" flag
-// is cleared. Called with true while already active: nothing changes (remaining is kept).
+// is cleared; the countdown is armed only if the timer is ON and remaining > 0 (decision 66).
+// Called with true while already active: nothing changes (remaining is kept). false disarms.
 void timerSetCookingActive(bool active);
 
 // Restarts the one-second timestamp (previousMillis = millis()) only if the timer is ON.
@@ -51,3 +58,7 @@ void timerInitializeForCooking();
 
 // True after the timer stopped cooking by reaching 0; cleared at the next START.
 bool timerIsFinished();
+
+// Decision 66: true while cooking with an armed countdown (counting, or paused because the timer
+// was switched OFF). False in a "no timer" run (display shows "--:--") and while stopped.
+bool timerIsCountdownArmed();
