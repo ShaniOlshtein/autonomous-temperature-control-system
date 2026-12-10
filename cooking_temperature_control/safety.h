@@ -63,11 +63,12 @@ constexpr unsigned long SAFETY_MIN_OFF_COOL_MS = 300000UL;
 constexpr unsigned long SAFETY_WRONG_DIR_MS = 600000UL;
 constexpr float SAFETY_WRONG_DIR_C = 1.0f;
 
-// Two valid sensors that differ by more than this (degrees C) = "sensors disagree" fault.
-// ASSUMED (decision 44) — human approval required before a heater is connected
-constexpr float SAFETY_SENSOR_MAX_DIFF_C = 5.0f;
+// Two valid sensors that differ by more than this (degrees C) = "sensors differ" WARNING only
+// (status bit 2, shown on BLE). Never a fault: no relay OFF, no lockout, no buzzer; control uses the
+// average of the sensors (decision 67). Human-approved value (decision 67).
+constexpr float SAFETY_SENSOR_WARN_DIFF_C = 20.0f;
 
-// No fully valid sensor reading for this long (ms) = "sensor stale" fault.
+// No reading with all sensors valid for this long (ms) = "sensor stale" fault.
 // ASSUMED (decision 44) — human approval required before a heater is connected
 constexpr unsigned long SAFETY_SENSOR_STALE_MS = 10000UL;
 
@@ -89,7 +90,7 @@ constexpr bool SAFETY_DRY_RUN = false;
 // ---- Status bits (docs/ble_spec.md "Status bits", see safetyGetStatusBits())
 constexpr uint16_t SAFETY_STATUS_SENSOR1_FAULT   = 1u << 0;
 constexpr uint16_t SAFETY_STATUS_SENSOR2_FAULT   = 1u << 1;
-constexpr uint16_t SAFETY_STATUS_SENSORS_DISAGREE = 1u << 2;
+constexpr uint16_t SAFETY_STATUS_SENSORS_DISAGREE = 1u << 2;  // sensors differ by more than SAFETY_SENSOR_WARN_DIFF_C (warning only, not a fault)
 constexpr uint16_t SAFETY_STATUS_OVERTEMP_LOCKOUT = 1u << 3;
 constexpr uint16_t SAFETY_STATUS_HEATER_ON       = 1u << 4;  // relay ON, switched ON in HEAT mode
 constexpr uint16_t SAFETY_STATUS_COOLER_ON       = 1u << 5;  // relay ON, switched ON in COOL mode (same relay)

@@ -20,8 +20,9 @@ static constexpr unsigned long BUZZER_BOOT_GRACE_MS = 3000UL;
 // ASSUMED (control-logic): a fault bit re-arms after being clear this long.
 static constexpr unsigned long BUZZER_FAULT_REARM_MS = 10000UL;
 
+// Bit 2 (SAFETY_STATUS_SENSORS_DISAGREE) is a warning only and never sounds (decision 67).
 static constexpr uint16_t BUZZER_FAULT_MASK =
-    SAFETY_STATUS_SENSOR1_FAULT | SAFETY_STATUS_SENSOR2_FAULT | SAFETY_STATUS_SENSORS_DISAGREE |
+    SAFETY_STATUS_SENSOR1_FAULT | SAFETY_STATUS_SENSOR2_FAULT |
     SAFETY_STATUS_SENSOR_STALE | SAFETY_STATUS_OVERTEMP_LOCKOUT | SAFETY_STATUS_UNDERTEMP_LOCKOUT |
     SAFETY_STATUS_WRONG_DIRECTION;
 
@@ -98,6 +99,14 @@ static void detectFaults(unsigned long now)
 
   // Boot grace: the sensor fault bits are set until the first read.
   if (now - initMillis < BUZZER_BOOT_GRACE_MS)
+  {
+    return;
+  }
+
+  // Decision 68: a fault alarms only while cooking is active (manual START or program running).
+  // When not cooking, the armed bits are NOT consumed, so a fault still present at START alarms
+  // right after START. The re-arm bookkeeping above runs either way.
+  if (!(timerIsCookingActive() || programIsRunning()))
   {
     return;
   }

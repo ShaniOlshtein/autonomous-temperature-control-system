@@ -56,3 +56,7 @@ Found in `cooking_temperature_control.ino` (479 lines, `main` 43e3339). For each
 - G1. SW5 does not work: human says it is a hardware fault that existed before; she will fix it. After the fix, measure its ADC value (Serial `ADC=...`) to check the SW5 range 3001-3400.
 - G2. ADC values of SW1, SW2 and "no button" were never measured on this board (only SW3 1702-1705 and SW4 2789-2793 on 2026-11-22, SW4 about 2664 earlier).
 - G4 (2026-11-22, Stage 2/3). If a later writer (BLE, config_store) switches the timer OFF while TIMER_VALUE is selected, the selection is hidden and SW2/SW3 still change the hidden timer value. Today impossible (the timer toggles only while TIMER_POWER is selected; display-ui preflight for decision 38). Handle when another writer of the timer enable is added.
+
+## H. Alerts — open on 2026-12-08
+- H1. (non-blocking) A fault that already alarmed and never cleared for 10 s does not alarm again on the next START (decision 66 re-arm logic kept). Should every START re-arm all fault bits so any fault present at START always sounds? control-logic recommends yes (small buzzer.cpp change). Relay safety is unaffected either way.
+- H2. (cosmetic) Status bit 2 (sensor difference > 20 °C) is not aged: if reads stop, it keeps its last value while bit 8 (stale) is set.

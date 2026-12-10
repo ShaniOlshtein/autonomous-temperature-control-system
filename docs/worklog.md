@@ -293,3 +293,10 @@ Entry format:
 - Verified (human, device): items above. Unknown: remaining K/A steps, CH1, BLE hysteresis characteristics
 - Open items: remaining bench steps; human merges develop -> main; AGENTS.md buzzer.* row and CLAUDE.md step 11 (human files); .claude/settings.json uncommitted
 - 2026-12-08 (later): human reports the remaining bench tests pass except edge cases (not run). Asked to push the docs and move to the BLE part next
+
+## 2026-12-08 — Sensor average, per-sensor BLE temps, fault alarm only while cooking (decisions 67, 68)
+- Branch: feat/sensor-average (from develop 8174cf0), via git-release.
+- Delegated: control-logic (safety.h/.cpp, sensors.h/.cpp, buzzer.h/.cpp), display-ui (display_ui.h/.cpp), ble-service (ble_service.cpp, docs/ble_spec.md), build-runner (compile), qa-safety (review). Lead: decisions.md rows 67-68, test_plan.md (section D67, old DISAGREE steps superseded), open_questions.md H1-H2.
+- Result: contracts (safety.h, ble_spec.md) approved by the human. Compiled: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1`, exit 0, 676833 bytes (51%), globals 36640 (11%), no errors, no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (4 non-blocking findings: test plan updated; H1, H2 open; heater may run with one sensor near 105 by design of decision 67).
+- Verified: compile exit 0. Assumed: hard min unchanged; missing sensor stays a fault. Unknown: all hardware behaviour (not uploaded, not bench-tested).
+- Open: upload (needs human approval + port), bench D1-D10, commit + merge into develop, H1.

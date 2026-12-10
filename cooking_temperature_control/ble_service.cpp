@@ -108,7 +108,10 @@ static_assert(CONFIG_PROGRAM_MAX_STEPS == 10,
               "docs/ble_spec.md Program layout allows at most 10 steps (61 bytes): change the spec first");
 constexpr size_t kWriteMaxLen = 64;   // largest write copied into the queue; longer => BAD_LENGTH
 static_assert(kProgramMaxLen <= kWriteMaxLen, "write queue entry too small for the Program characteristic");
-constexpr size_t kLiveLen = 16;
+constexpr size_t kLiveLen = 20;   // docs/ble_spec.md section 10 (offsets 16/18 = sensor 1/2, decision 67)
+// Live must fit one notification at the default ATT MTU (23 - 3 bytes header = 20), so a phone
+// that never negotiates a larger MTU still receives the whole value.
+static_assert(kLiveLen <= 20, "Live must fit one notification at the default ATT MTU (20 bytes)");
 constexpr size_t kEventLen = 5;
 constexpr int16_t kTempInvalid = 0x7FFF;
 
@@ -908,6 +911,16 @@ void drainWrites(unsigned long now)
   }
 }
 
+// Live temperature encoding (spec section 3): int16 in 0.1 °C, 0x7FFF for NAN / out of int16 range.
+int16_t encodeLiveTemp(float t)
+{
+  if (!isnan(t) && t > -3000.0f && t < 3000.0f)
+  {
+    return (int16_t)lroundf(t * 10.0f);
+  }
+  return kTempInvalid;
+}
+
 void updateLive(unsigned long now)
 {
   if (s_liveSet && now - s_liveLastBuildMs < kLiveBuildMs)
@@ -918,13 +931,7 @@ void updateLive(unsigned long now)
 
   uint8_t b[kLiveLen];
   memset(b, 0, sizeof(b));
-  float t = sensorsGetCurrentTemp();
-  int16_t tv = kTempInvalid;
-  if (!isnan(t) && t > -3000.0f && t < 3000.0f)
-  {
-    tv = (int16_t)lroundf(t * 10.0f);
-  }
-  put16(&b[0], (uint16_t)tv);
+  put16(&b[0], (uint16_t)encodeLiveTemp(sensorsGetCurrentTemp()));
   put16(&b[2], safetyGetStatusBits());
   int rem = timerGetRemainingSeconds();
   put32(&b[4], rem < 0 ? 0u : (uint32_t)rem);
@@ -933,6 +940,8 @@ void updateLive(unsigned long now)
   b[10] = programIsHolding() ? 0x01 : 0x00;
   b[11] = 0;
   put32(&b[12], programGetStepRemainingS());
+  put16(&b[16], (uint16_t)encodeLiveTemp(sensorsGetSensorTemp(0)));   // sensor 1
+  put16(&b[18], (uint16_t)encodeLiveTemp(sensorsGetSensorTemp(1)));   // sensor 2
 
   if (!s_liveSet || memcmp(b, s_liveValue, kLiveLen) != 0)
   {

@@ -4,6 +4,7 @@
 // never switches a relay and never writes a setting.
 // Stage 4 (decision 58): status lines (heater, faults, BLE, timer/program finished), program view
 // in the timer column, h:mm:ss from 100 min, rounded temperatures, rendering at about 5 Hz.
+// Decision 67: the sensor-difference status bit is not shown on the screen (BLE-only warning).
 
 // Editable fields, in navigation order (declared only here; also used by input.*).
 enum SelectionField

@@ -96,7 +96,7 @@ From qa-safety, 2026-11-22 (APPROVED FOR COMPILE AND BENCH TEST). Heater disconn
 7. Heating ON: target = room + 5 °C, HOT, timer OFF, START. After >= 30 s from boot: relay CLICKS, LED on, V1 about 3.3 V, COM-NO closed, "HEATER ON". LED without click => stop and report (GPIO drive margin).
 8. Unplug sensor 1 while ON: OFF within 2-3 s (not 30 s), "HEATER OFF (fault/limit)", ERR. Replug: ON only >= 30 s after the OFF.
 9. Both unplugged: OFF at once; stale=1 after about 10 s.
-10. Warm only sensor 1 (hand / warm water) > 5 °C above sensor 2: DISAGREE, OFF at once, ERR; clears at <= 5 °C.
+10. (Superseded by decision 67, see section D67.) ~~Warm only sensor 1 > 5 °C above sensor 2: DISAGREE, OFF at once, ERR.~~
 11. Hysteresis: target = room + 2 °C; warm both together above target: OFF (not before 30 s after ON); cool: ON again only at <= target - 0.5 and >= 30 s after OFF.
 12. Min OFF: time from "HEATER OFF" to next "HEATER ON" >= 30 s.
 13. STOP (hold SW5 >= 1.2 s) is immediate even < 30 s after ON. Note if holding SW5 while stopped briefly clicks ON (known quirk E1, fix in Stage 4).
@@ -192,7 +192,7 @@ K4. Mode change while the relay is ON: OFF at once (Serial RELAY OFF), no ON in 
 K5. Hysteresis over BLE only: Heat hysteresis 0F-00 (1.5) and Cool hysteresis (6e259bc4-...) 19-00 (2.5) accepted; E8-03 => OUT_OF_RANGE; buttons/screen cannot change them.
 K6. Target -5.0 over BLE (CE-FF) accepted and shown; -6.0 (C4-FF) rejected; buttons stop at -5.
 K7. Under-temp lockout (only if a sensor can safely be put in ice+salt or a freezer at <= -10 °C; otherwise skip): relay OFF at once, "TOO COLD", bit 12; stays until STOP and sensor > -5.
-K8. Wrong direction: COOL with target = room - 3 while holding BOTH sensors together in the hand (or both in the same warm water; one sensor alone gives DISAGREE/fault instead) (avg rises >= 1 °C during >= 10 min of relay ON) => relay OFF, "WRONG DIR", bit 11; START is blocked until STOP. In HEAT: put the sensors in cold water after switch-ON (avg falls >= 1 °C during >= 10 min ON) => same.
+K8. Wrong direction: COOL with target = room - 3 while holding BOTH sensors together in the hand (or both in the same warm water; since decision 67 one sensor alone only moves the average by half) (avg rises >= 1 °C during >= 10 min of relay ON) => relay OFF, "WRONG DIR", bit 11; START is blocked until STOP. In HEAT: put the sensors in cold water after switch-ON (avg falls >= 1 °C during >= 10 min ON) => same.
 K9. CH1 never lights or clicks in K1-K8.
 K10. BLE disconnect during COOL: control continues.
 K11. Over-temperature tests stay excluded (never heat a sensor above 100 °C).
@@ -239,6 +239,19 @@ A26. Over-temperature: NOT tested on the bench.
 A27. BLE disconnect while the relay is ON: control, buzzer and display unchanged.
 A28. Relay and buzzer silent/OFF through an upload and a BOOT reset.
 
+
+## Sensor average and per-sensor BLE (decisions 67, 68), NO appliance; relay LED only
+Source: qa-safety APPROVED FOR COMPILE AND BENCH TEST 2026-12-08 (feat/sensor-average).
+D1. Boot: relay LED OFF, buzzer silent. nRF Connect: Live is 20 bytes; bytes 16-17 = sensor 1, 18-19 = sensor 2 (0.1 °C LE); bytes 0-1 about their average.
+D2. HEAT, target above the average, START. One sensor in water > 20 °C warmer/colder than the other: status bit 2 set; relay LED keeps following the average + hysteresis; no buzzer; no ERR/fault text on screen; no lockout. Difference <= 20 °C: bit 2 clears.
+D3. Unplug one sensor while cooking: relay OFF at once, S1/S2 FAULT, long alarm, its Live field = FF-7F, the other field still valid. Replug: fault clears, control resumes after the min OFF time.
+D4. Both unplugged while cooking: relay OFF, S1+S2 FAULT, NO READING after 10 s, alarm; offsets 0, 16, 18 all FF-7F.
+D5. Decision 68: while stopped unplug one sensor: fault on screen, NO buzzer. START with it still unplugged: long alarm right after START, relay stays OFF. Separate run: unplug and replug while stopped: no buzzer at all.
+D6. Fault alarmed while cooking, STOP, START again without fixing it: expected NO second alarm unless the fault was clear >= 10 s (open question H1).
+D7. Over-temperature 105 °C on one sensor: only if it can be reached safely; otherwise record "not tested".
+D8. BLE disconnect while relay ON: relay keeps following the thermostat; Live resumes on reconnect.
+D9. EN reset / power cycle during cooking: relay OFF after boot, no buzzer, cooking not active.
+D10. Timer end and program end still give the long alarm.
 
 ## Results log
 (The Lead adds the date, stage and what the human reported.)

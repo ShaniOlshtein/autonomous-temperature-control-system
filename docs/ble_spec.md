@@ -3,6 +3,7 @@
 **Status: ASSUMED, decision 52 — human approval pending.** (Open question B15.)
 Cooling changes (two hysteresis characteristics, signed targets, Mode COLD cools, status bits 4/5/11/12) approved by the
 human in decision 64.
+Per-sensor temperatures in Live (20 bytes) and status bit 2 as a warning only approved by the human in decision 67.
 Owner: ble-service. This file defines the **wire format and BLE security only**.
 Ranges and defaults are NOT here: they live only in `cooking_temperature_control/config_store.h`.
 Implementation: `cooking_temperature_control/ble_service.h` / `ble_service.cpp`.
@@ -38,7 +39,8 @@ Implementation: `cooking_temperature_control/ble_service.h` / `ble_service.cpp`.
 ## 3. Encoding
 - All multi-byte values are **little-endian**.
 - Temperatures: **signed int16 (two's complement) in 0.1 °C** (650 = 65.0 °C; -50 = -5.0 °C = `CE-FF`).
-  Applies to Target, Program step targets and the Live temperature. Invalid or missing reading (Live only) = `0x7FFF`.
+  Applies to Target, Program step targets and the Live temperatures (average, sensor 1, sensor 2).
+  Invalid or missing reading (Live only) = `0x7FFF`.
 - Hysteresis values: uint16 in 0.1 °C (30 = 3.0 °C).
 - Booleans: uint8, 0 = false, 1 = true; any other value is a wire-format error.
 
@@ -83,7 +85,7 @@ Primary service UUID: `68fda9ea-ea0f-44dd-bbcd-6dbcf317ff2a`
 | 5 | Timer enabled | `b2140ba6-7ad1-43b9-a0a5-30b8dcda1a2e` | R/W | 1 | uint8 bool |
 | 6 | Program | `0a9c9618-4645-4dc7-8ceb-fdf228f3a8e4` | R/W | 1 + 6 x count (max 61) | section 7 |
 | 7 | Command | `137371dc-8158-4ef0-a5e7-efb9f0619207` | W | 1 | uint8, section 8 |
-| - | Live | `457574b4-3203-4f38-93b9-43520db40d63` | R/N | 16 | section 10 |
+| - | Live | `457574b4-3203-4f38-93b9-43520db40d63` | R/N | 20 | section 10 |
 | - | Event | `6eacd392-c722-4146-abd6-a616f98faec0` | R/N | 5 | section 9 |
 | 8 | Cool hysteresis | `6e259bc4-029f-4156-9351-29cdcf4f3cfa` | R/W | 2 | uint16, 0.1 °C (used in COLD mode) |
 
@@ -146,7 +148,7 @@ Events are sent for:
   changed setting, before the command result. The phone re-reads the characteristic to get the new value.
 - Events are not stored: only sent while an authenticated phone is connected.
 
-## 10. Live (notify, 16 bytes)
+## 10. Live (notify, 20 bytes)
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 2 | current temperature, signed int16 0.1 °C (average of the sensors; `0x7FFF` = invalid / sensor fault) |
@@ -157,6 +159,12 @@ Events are sent for:
 | 10 | 1 | program flags: bit 0 = current step hold is counting; other bits 0 |
 | 11 | 1 | reserved, 0 |
 | 12 | 4 | program step remaining hold time, uint32 s (full hold before the hold starts; 0 when no program runs) |
+| 16 | 2 | sensor 1 temperature, signed int16 0.1 °C (`0x7FFF` = no valid reading: not found at boot, invalid or stale) |
+| 18 | 2 | sensor 2 temperature, signed int16 0.1 °C (`0x7FFF` = no valid reading: not found at boot, invalid or stale) |
+
+- Sensor 1 / sensor 2 = the first / second DS18B20 in OneWire search order at boot (decisions 67, 68).
+- Offsets 0-15 are unchanged from the former 16-byte layout; a client that reads only the first 16 bytes still works.
+- 20 bytes fit one notification at the default ATT MTU (23), so no MTU exchange is needed.
 
 ## 11. Rate limit
 - Token bucket per connection: **4 writes/s**, **burst 8**. Every write except STOP takes one token (also writes that
@@ -170,7 +178,7 @@ Events are sent for:
 |---|---|
 | 0 | sensor 1 fault |
 | 1 | sensor 2 fault |
-| 2 | sensors disagree |
+| 2 | sensors differ by more than 20 °C (warning only: not a fault, no alarm, relay not affected) |
 | 3 | over-temperature lockout |
 | 4 | relay ON in HOT (heat) mode |
 | 5 | relay ON in COLD (cool) mode (bits 4 and 5 are never both set) |
@@ -206,6 +214,11 @@ Bytes are written as hex in little-endian order (e.g. 66.0 °C = 660 = `0x0294` 
    device and pair again (Android caches the GATT table of bonded devices).
 8. Enable notifications on Live and Event. Live arrives when the temperature changes and about once per second while
    the timer counts; never faster than 1/s.
+8a. Per-sensor temperatures (decision 67): Live is 20 bytes. Offsets 16-17 (sensor 1) and 18-19 (sensor 2) show each
+    sensor in 0.1 °C; offset 0-1 is about their average. Warm one sensor by hand: only its value (and the average) rises.
+    Unplug one sensor: its field becomes `FF-7F` and its fault bit (0 or 1) is set; the other field stays valid.
+    Put one sensor in water more than 20 °C warmer/colder than the other: status bit 2 is set (warning only: no buzzer,
+    relay LED unchanged, no lockout); bit 2 clears when the difference drops to 20 °C or less.
 9. Write Target `94-02` (66.0 °C): Event `01-00-01-00-xx`; the screen shows 66; Target reads `94-02`.
 10. Write Target `D0-07` (200.0 °C): Event `01-01-01-00-xx` (OUT_OF_RANGE); Target unchanged.
 11. Write Target with 1 byte `01`: Event `01-03-01-00-xx` (BAD_LENGTH); Target unchanged.

@@ -268,7 +268,7 @@ void safetyUpdate()
   if (status != lastPrintedStatus)
   {
     lastPrintedStatus = status;
-    Serial.printf("STATUS 0x%04X: s1Fault=%d s2Fault=%d disagree=%d stale=%d overTemp=%d underTemp=%d "
+    Serial.printf("STATUS 0x%04X: s1Fault=%d s2Fault=%d diffWarn=%d stale=%d overTemp=%d underTemp=%d "
                   "wrongDir=%d heat=%d cool=%d mode=%s running=%d timerFinished=%d progRunning=%d "
                   "progFinished=%d request=%s\n",
                   status,
