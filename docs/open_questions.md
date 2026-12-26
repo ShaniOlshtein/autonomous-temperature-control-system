@@ -2,17 +2,16 @@
 
 Answered questions move to `docs/decisions.md`. The Lead keeps this file current.
 
-## A. Needed before Stage 1 (relay + control)
-1. **Relay module**: model, trigger voltage (3.3V or 5V logic), active-HIGH or active-LOW, mechanical relay or SSR, rated current.
-2. **Heater**: type, power (W), voltage (230V?), switched directly or through a contactor.
-3. **Cooling**: is there a cooling output at all? What is it (compressor, pump/glycol valve, Peltier, fan)? One relay or two? What does HOT/COLD mean physically?
-4. **Hard limits (decision 8)**: hard maximum temperature, hard minimum temperature if there is cooling, and the minimum relay on/off time.
-5. **Ranges and defaults — approve or change.** PROPOSED: target 0–100.0 °C, hysteresis 0.2–10.0 °C with default 0.5 °C, timer duration 0–359999 s. Current code defaults: target 65 °C, timer 230 s, mode HOT.
-6. **Two sensors**: average (current behavior) or redundancy? Maximum allowed difference before declaring a fault? Where is each probe placed (in the liquid or on the pot wall)?
-7. **Timer semantics**: what happens when it reaches 0 (stop heating, beep, keep holding temperature)? Does it start counting on START or only when the target is reached?
-8. **Behavior after boot or power loss**: stay stopped (recommended) or resume the previous run? The current code boots with cooking inactive and the timer OFF (see E12).
-9. **Relay pins**: confirm that GPIO10 (heater) and GPIO11 (cooler) are reachable on your header.
-10. **Thermal behavior** (°C per minute heating/cooling): can be measured later, needed for overshoot tuning.
+## A. Stage 1 (relay + control) — updated 2026-12-06
+Answered by the human (decision 42): relay module, active level HIGH (jumper H), channel 1 = heater COM/NO on GPIO10, channel 2 (GPIO11) unused; GPIO10/11 are on the header (official schematic, docs/hardware.md).
+Filled with ASSUMED defaults (decisions 44-46); the human confirms them explicitly before any heater is connected:
+1. **Appliance details (still open, human will send)**: power (W), current, its own thermostat, does it heat as soon as it is plugged in. Needed before the heater approval, not for bench tests.
+2. **Cooling**: answered (decisions 62-65): one controlled relay on CH2 (GPIO11) for heater OR cooler, CH1 unused. Still open: why CH1 does not work for the human (faulty relay?). Input-side COM: answered by the human 2026-12-08 (COM -> board GND, the control-circuit return for CH1/CH2).
+3. **Hard limits**: ASSUMED 105 °C max, 30 s min ON / 30 s min OFF (decision 44) — human approval required before a heater is connected.
+4. **Ranges, sensors, timer, boot**: ASSUMED in decisions 45-46 (A5-A8).
+5. **5V supply for the relay module**: recommendation in docs/hardware.md (separate 5V >= 1 A supply with common GND for the final build). Human to decide before the final build.
+6. **Relay module details** (non-blocking for the no-load bench test): does the board have a flyback diode per coil, a driver transistor after the opto, a JD-VCC jumper? Add 10 kOhm pull-downs on IN1/IN2 (recommended)? Human checks the board.
+7. **Thermal behavior** (°C per minute): measure later, needed for overshoot tuning.
 
 ## B. Needed for BLE (Stage 3)
 12. **Security**: pairing method (proposal: LE Secure Connections with a passkey shown on the screen) and bonded-only writes.
@@ -55,5 +54,12 @@ Found in `cooking_temperature_control.ino` (479 lines, `main` 43e3339). For each
 
 ## G. Buttons — open on 2026-11-22
 - G1. SW5 does not work: human says it is a hardware fault that existed before; she will fix it. After the fix, measure its ADC value (Serial `ADC=...`) to check the SW5 range 3001-3400.
-- G2. ADC values of SW1, SW2 and "no button" were never measured on this board (only SW3 1702-1705 and SW4 2789-2793 on 2026-11-22, SW4 about 2664 earlier).
+- G2. (partly answered 2026-12-26: SW1 10-59, SW2 911, SW3 1725-1850, SW4 2911, no button 4095 on this board) ADC values of SW1, SW2 and "no button" were never measured on this board (only SW3 1702-1705 and SW4 2789-2793 on 2026-11-22, SW4 about 2664 earlier).
 - G4 (2026-11-22, Stage 2/3). If a later writer (BLE, config_store) switches the timer OFF while TIMER_VALUE is selected, the selection is hidden and SW2/SW3 still change the hidden timer value. Today impossible (the timer toggles only while TIMER_POWER is selected; display-ui preflight for decision 38). Handle when another writer of the timer enable is added.
+
+## H. Alerts — open on 2026-12-08
+- H1. (non-blocking) A fault that already alarmed and never cleared for 10 s does not alarm again on the next START (decision 66 re-arm logic kept). Should every START re-arm all fault bits so any fault present at START always sounds? control-logic recommends yes (small buzzer.cpp change). Relay safety is unaffected either way.
+- H2. (cosmetic) Status bit 2 (sensor difference > 20 °C) is not aged: if reads stop, it keeps its last value while bit 8 (stale) is set.
+
+## I. Software E-stop (decisions 69-73) — open on 2026-12-11
+- I1. (non-blocking) ESP32-S3 internal pull-up value and GPIO input hysteresis from the official Espressif datasheet (not in the repo). Decides the real release-edge time constant on GPIO14 and whether a slow release can create extra FALLING edges (bench step E6b shows it in practice).

@@ -47,7 +47,10 @@ if ($Active.Count -ne 1 -or $Active[0].Line -notmatch 'User_Setups/Setup206_Lily
     Fail "TFT_eSPI User_Setup_Select.h does not select only Setup206 ($($Select[0].FullName))"
 }
 $LibSetup = Join-Path $Select[0].DirectoryName 'User_Setups\Setup206_LilyGo_T_Display_S3.h'
-if ((Get-FileHash $LibSetup).Hash -ne (Get-FileHash $RepoSetup).Hash) { Fail "library Setup206 differs from tft_setup copy" }
+# Compare content with line endings normalized (git may check the repo copy out with CRLF).
+$LibText  = [System.IO.File]::ReadAllText($LibSetup)  -replace "`r`n", "`n"
+$RepoText = [System.IO.File]::ReadAllText($RepoSetup) -replace "`r`n", "`n"
+if ($LibText -cne $RepoText) { Fail "library Setup206 differs from tft_setup copy" }
 Write-Host "TFT_eSPI setup: Setup206 (matches tft_setup copy)"
 
 # Compile. No -b (FQBN comes from sketch.yaml), no -p, no -u.
