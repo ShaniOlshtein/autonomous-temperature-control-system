@@ -317,3 +317,14 @@ Entry format:
 - Lead wrote docs/report_facts.md (course report facts, file:line + Verified/Assumed/Unknown/MISSING) by reading the code; no code changed, no extra build (Flash/RAM lines from the compile above). MISSING found: UART input/commands, PWM, I2C, real SPI, own FreeRTOS tasks, stack high-water marks, free-heap print, backlight dimming, direct register access.
 - Open: qa re-review verdict; upload approval; bench E0-E7; settings.json untracking decision; build-runner questions (clean-build switch in build.ps1; repo in OneDrive vs decision 24 C:\dev path).
 - 2026-12-11 (later): qa-safety re-review of the finding 3 fix: APPROVED FOR COMPILE AND BENCH TEST; residual microsecond window (finding 1) documented; E2b/E2c added to test_plan; settings.json still tracked (finding 5, human decision pending).
+
+## 2026-12-26 — Course submission package (decision 74)
+- Human: accepted all Lead recommendations, blanket approval, solo submission with a video. Decision 74 recorded; AGENTS.md ownership row `serial_cmd.*` -> control-logic added by the Lead under that approval.
+- git-release: E-stop work committed on feature/estop-isr as c27288b (NOT bench-tested, decision 74 exception); branch feat/submission created from it.
+- Lead: docs/uart_spec.md (contract), README.md rewritten (English), docs/report/report.html + report.pdf (Hebrew, 3 pages, Edge headless), test_plan "Course submission scenarios" S1-S6 + S3b, docs/architecture.md init/loop order, docs/for_humans/submission_guide.md (study guide, checklist, video script).
+- control-logic: serial_cmd.h/.cpp (new), .ino (include, serialCmdInit after configInit, serialCmdUpdate after bleServiceUpdate).
+- build-runner: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1`, exit 0, 688973 bytes (52%), globals 37336 (11%), no errors, no project warnings.
+- qa-safety: APPROVED FOR COMPILE AND BENCH TEST; findings 1-3 (docs) applied to uart_spec.md; edge cases added as S3b.
+- Verified: compile exit 0. Assumed: E-stop wiring (E0), timing estimates. Unknown: all device behaviour of E-stop, sensor-average and UART (not uploaded, not bench-tested).
+- Open: human uploads and runs E0, S1-S6, S3b; Lead fills "actual" in report.html and re-renders the PDF; human merges develop -> main.
+

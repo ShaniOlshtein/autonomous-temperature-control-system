@@ -285,6 +285,19 @@ E7. Response time, 10 presses: repeat E2 ten times (START, relay ON, press GPIO1
 | 10 | |
 | min / mean / max | / / |
 
+## Course submission scenarios (decision 74), NO appliance; relay LED only
+Serial terminal open on the board's port (line ending Newline). Fill "Actual" ONLY from what you saw on the board; leave "not run" otherwise.
+
+| # | Requirement | Action | Expected | Actual |
+|---|---|---|---|---|
+| S1 | Normal operation and mode changes | HEAT, target = room + 3 °C (buttons or `TARGET`), START (GPIO13 short). Warm both sensors in the hand until avg >= target. Then `MODE COOL`, target = room - 3, START | IDLE -> HEAT ON: relay LED ON within 30 s (min OFF), screen green, "HEAT ON". At target: relay OFF, "AT TARGET", double beep. Mode change while ON: relay OFF at once. COOL: relay ON only after the 5 min min OFF | |
+| S2 | Input while display and communication keep working | REPORT ON; while cooking, press SW2/SW3/SW4 repeatedly and type `STATUS` | Selection blinks and values change at once; STATUS lines keep arriving every 2 s without gaps; the timer keeps counting; no reset | |
+| S3 | UART report and control command, bad command rejected | Send `STATUS`, `TARGET 45.5`, `TARGET 150`, `TARGET abc`, `FLY`, a 70-character line, `STOP` | `STATUS t=...`; `OK TARGET 45.5` and the screen shows 45.5; `ERR OUT_OF_RANGE -5.0..100.0` (target unchanged); `ERR BAD_ARG`; `ERR UNKNOWN FLY`; `ERR TOO_LONG`; `OK STOP` and the relay OFF | |
+| S4 | Defined fault and the system's response | Cooking, relay ON. Disconnect the DQ wire of both sensors (or the shared GND) | Within <= 10 s: relay OFF at once (no min-ON wait), screen ERR/fault text, buzzer alarm, `bits` shows the sensor-fault bits; START does not turn the relay ON. Reconnect: readings valid again, relay may switch ON after the min OFF | |
+| S5 | Response time vs target (target: <= 100 ms ISR -> relay OFF, decision 74) | Bench E7: 10 times START, relay ON, press KEY (GPIO14), read `ESTOP response: N us`, release (SW1 3 s) | All 10 values <= 100 000 us; record min / mean / max. Relay LED OFF at once, "STOP" shown, `START` over UART answers `ERR BUSY` while latched | |
+| S3b | UART edge cases (qa-safety review) | (1) Line ending "Both NL & CR", send `status`. (2) `TARGET 45` + 54 spaces (63 chars); then a 64-char line. (3) `TARGET 45abc`, `TARGET 1e2`, `TARGET nan`, `TARGET`, `TARGET 45 5`. (4) `STOP now`, `MODE HEAT now`, `MODE COOL` then `MODE HEAT`. (5) `REPORT OFF`, `STATUS`, `REPORT ON`. (6) Paste several hundred characters with newlines. (7) E-stop latched: `START`, `STATUS`; release, `START`. (8) 30-char unknown word | (1) STATUS line. (2) `OK TARGET 45.0`; `ERR TOO_LONG`. (3) each `ERR BAD_ARG`, target unchanged. (4) `ERR BAD_ARG` x2; `OK MODE COOL` (screen COOL), `OK MODE HEAT`. (5) periodic lines stop, STATUS answers; first periodic line ~2 s after ON. (6) one reply per line, display keeps updating, no reboot. (7) `ERR BUSY`, `estop=1`, relay OFF; after release `OK START`. (8) `ERR UNKNOWN` + first 16 chars | |
+| S6 | Bad input on buttons (bonus) | With the target selected, hold SW3 past 100.0; while E-stop latched press GPIO13 | Target stops at 100.0 (clamped by config_store); START refused, relay stays OFF | |
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).

@@ -15,6 +15,7 @@
 //   display_ui.*    - TFT, sprites, rendering (display-ui)
 //   input.*         - ADKeyboard buttons (display-ui)
 //   ble_service.*   - BLE GATT service; queues writes, applies them in bleServiceUpdate() (ble-service)
+//   serial_cmd.*    - UART (USB CDC) text commands and periodic STATUS report, docs/uart_spec.md (control-logic)
 //
 // Watchdog: the core's loop task feeds the task watchdog before every loop() pass once
 // safetyEnableWatchdog() armed it (core 3.3.11 main.cpp), so loop() does not call feedLoopWDT().
@@ -29,6 +30,7 @@
 #include "thermostat.h"
 #include "ble_service.h"
 #include "buzzer.h"
+#include "serial_cmd.h"
 
 void setup()
 {
@@ -37,6 +39,7 @@ void setup()
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);  // G3: never block loop() on USB-CDC writes when no host reads the port (decision 37)
   configInit();              // settings from NVS before any reader (decision 50)
+  serialCmdInit();           // UART command line buffer, REPORT ON (decision 74); prints nothing
   displayUiBacklightOn();
   inputInit();
   sensorsInit();
@@ -51,6 +54,7 @@ void loop()
   inputUpdate();
   configUpdate();            // deferred NVS save (CONFIG_SAVE_DELAY_MS after the last change)
   bleServiceUpdate();        // applies queued BLE writes/commands before timer/program/thermostat in this pass
+  serialCmdUpdate();         // UART commands (<= 64 bytes per pass) and STATUS report; same START/STOP/settings paths as BLE (decision 74)
   displayUiUpdateBlink();
   sensorsUpdate();
   timerUpdate();

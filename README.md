@@ -1,127 +1,134 @@
-# Cooking Temperature Control (Arduino)
+# Autonomous Temperature Controller (ESP32-S3)
 
-A simple Arduino project that displays a countdown timer, target temperature, and current temperature on a TFT display. Designed as a small control/monitoring UI for cooking applications (e.g., brewing), it uses the `TFT_eSPI` library and sprite rendering for smooth updates.
+**Submitted by:** Shani Olshtein (solo submission)
 
-## Features
-- Countdown timer with ON/OFF state
-- Display of target temperature and current temperature
-- Visual HOT mode label under the target temperature
-- ADKeyboard navigation with blinking selection feedback
-- SW5 starts cooking with a short press and stops it with a long press
-- Active cooking mode is shown with a dark-green screen background
+An autonomous heat/cool temperature controller for beer brewing, built on a LilyGO T-Display-S3.
+Two DS18B20 sensors measure the temperature; the firmware switches one relay (heater **or** cooler)
+with hysteresis and minimum on/off times, shows the state on the built-in TFT, sounds a buzzer on
+alerts and faults, and is controlled from an ADKeyboard, an external START/STOP button, a
+**software emergency stop on a GPIO interrupt**, and **text commands over UART** (USB serial).
 
-## Hardware
-- ESP32-S3 LilyGo T-Display S3
-- ST7789 170x320 TFT display
-- Keyes ADKeyboard resistor-ladder module
+> **Safety note.** The E-stop is a *software* stop, not a certified emergency stop. Every test in
+> this project was done with the relay LED only (no mains load). Mains wiring needs a licensed
+> person, a fuse, an RCD and an independent thermal cut-off.
 
-## Wiring (as used in the sketch)
-- LCD backlight: pin `38` (`LCD_BL`)
-- ADKeyboard `OUT`: pin `2` (`ADKEY_OUT_PIN`) — ADC1 input with 11 dB attenuation
-- DS18B20 data for both sensors: pin `3` (`TEMP_SENSOR_PIN`)
+## Project goal
+Keep a liquid at a target temperature (HEAT or COOL mode) for a set time, safely and without a
+person watching:
+- Control on the **average** of two sensors with hysteresis (HEAT: ON at `T <= target - hyst`,
+  OFF at `T >= target`; COOL mirrored).
+- **Fail-safe**: relay OFF at boot, on any sensor fault, over/under-temperature (105 °C / -10 °C,
+  compile-time constants), wrong-direction fault, E-stop, or a hung loop (5 s watchdog).
+- Responsive UI: nothing in the control path blocks (`millis()` timing, asynchronous sensor reads).
 
-GPIO `4` must not be used for the temperature sensor because the board uses it
-for `LCD_BAT_VOLT` battery-voltage measurement. Connect both DS18B20 sensors
-in parallel on the same OneWire bus: connect both `VDD` pins to `3.3V`, both
-`GND` pins to `GND`, and both `DQ` pins to GPIO `3`. Add one `4.7 kOhm`
-pull-up resistor between the shared `DQ` line and `3.3V`. Each DS18B20 has a
-unique address, so both can share GPIO `3`. Do not connect the sensor data line
-to the display or button pins.
+BLE (phone) support is present in the firmware as **infrastructure** (`ble_service.*`,
+`docs/ble_spec.md`) and will be completed later; it is not part of this submission.
 
-Adjust wiring depending on your board (pin numbers may differ).
+## Components
+| Part | Qty | Connection |
+|---|---|---|
+| LilyGO T-Display-S3 (ESP32-S3R8, ST7789 170x320 8-bit parallel TFT) | 1 | — |
+| DS18B20 temperature sensor | 2 | OneWire on GPIO3, 4.7 kΩ pull-up to 3.3 V |
+| Keyes ADKeyboard (5-key resistor ladder) | 1 | Analog GPIO2 (ADC1_CH1, 11 dB) |
+| LaskaKit 2-channel 5 V relay module (optocoupler, jumper H = active HIGH) | 1 | CH2 → GPIO11 (controlled relay); CH1 → GPIO10 (unused, always OFF); DC+ 5 V, DC- and input COM → GND |
+| Tactile push button (START/STOP) | 1 | GPIO13 → button → GND (internal pull-up, active LOW) |
+| Onboard button "KEY" (software E-stop) | — | GPIO14 (onboard 100 kΩ pull-up, 100 nF), FALLING-edge interrupt |
+| Active 5 V buzzer + BC547 NPN + ~1 kΩ base resistor + 100 kΩ base pull-down | 1 | GPIO21 → base; buzzer between 5 V and collector |
 
-## Installation and Build
+Full pin map: [`cooking_temperature_control/pins.h`](cooking_temperature_control/pins.h) (single source of
+truth) and [`docs/hardware.md`](docs/hardware.md). Display pins come from TFT_eSPI Setup206 (copy in
+[`tft_setup/`](tft_setup/)).
 
-Install the following before opening or compiling the sketch:
+| GPIO | Function |
+|---|---|
+| 2 | ADKeyboard (ADC) |
+| 3 | OneWire bus, 2x DS18B20 |
+| 10 / 11 | Relay CH1 (unused) / CH2 (controlled) |
+| 13 | START/STOP button |
+| 14 | E-stop (interrupt) |
+| 21 | Buzzer |
+| 38 | Display backlight |
+| 5-9, 39-42, 45-48 | Display bus (TFT_eSPI Setup206) |
+| USB (19/20) | UART over native USB CDC (`Serial`) |
 
-- Arduino IDE 2.x or Arduino CLI
-- ESP32 board package by Espressif Systems
-- `TFT_eSPI` — TFT and sprite drawing
-- `OneWire` — DS18B20 data protocol
-- `DallasTemperature` — DS18B20 temperature readings
+## Libraries and toolchain (exact versions used)
+| Item | Version |
+|---|---|
+| arduino-cli | 1.5.1 (Arduino IDE 1.8.19 also works) |
+| ESP32 core `esp32:esp32` | **3.3.11** (newer cores may break TFT_eSPI) |
+| TFT_eSPI | 2.5.43, with `User_Setup_Select.h` selecting `Setup206_LilyGo_T_Display_S3.h` |
+| OneWire | 2.3.8 |
+| DallasTemperature | 4.0.6 |
+| Preferences (NVS), BLE | bundled with core 3.3.11 |
 
-`SPI` is included with the Arduino platform and does not need a separate installation.
+Board settings are locked in [`cooking_temperature_control/sketch.yaml`](cooking_temperature_control/sketch.yaml):
+ESP32S3 Dev Module, 240 MHz, QIO, 4 MB flash (default partition), PSRAM disabled,
+**USB CDC on boot enabled**, Arduino loop on core 1.
 
-The project uses the LilyGo T-Display S3 configuration in
-`libraries/arduino_853159/User_Setup_Select.h`, which selects
-`User_Setups/Setup206_LilyGo_T_Display_S3.h`. Do not replace this setup with a
-generic display configuration.
+## Build, upload and run
+1. Install the ESP32 core 3.3.11 and the three libraries above (Boards Manager / Library Manager).
+2. In the TFT_eSPI library folder, edit `User_Setup_Select.h` so that only
+   `#include <User_Setups/Setup206_LilyGo_T_Display_S3.h>` is active (must match `tft_setup/`).
+3. **Compile** (Windows, from the repo root):
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\build.ps1
+   ```
+   The script checks the core version and the TFT setup, then runs
+   `arduino-cli compile --warnings all` with the FQBN from `sketch.yaml`.
+   Or open `cooking_temperature_control/cooking_temperature_control.ino` in the Arduino IDE with the
+   settings above and press Verify. In VS Code: *Terminal → Run Build Task*.
+4. **Upload**: find the port with `arduino-cli board list`, then
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\upload.ps1 -Port COMxx
+   ```
+5. **Run**: open a serial terminal on the same port (any baud; USB CDC), line ending *Newline*:
+   Arduino IDE Serial Monitor, or `arduino-cli monitor -p COMxx --config baudrate=115200`.
 
-### Arduino IDE
+## Operation
+**Buttons (ADKeyboard):** SW4 / SW1 move the selection (timer ON/OFF → timer value → target →
+HEAT/COOL); SW2 / SW3 decrease / increase (hold = fast steps). The external button on GPIO13
+starts (short press) and stops (long press) cooking. While cooking the background is green.
+START with the timer at 00:00 runs without a time limit.
 
-Install the ESP32 board package and the three libraries above using the IDE's
-Boards Manager and Library Manager. Select the LilyGo T-Display S3 compatible
-ESP32-S3 board and the connected serial port, then open
-`cooking_temperature_control/cooking_temperature_control.ino` and use Verify or Upload.
+**E-stop:** press the onboard KEY button (GPIO14). The relay goes OFF at once, the screen shows
+`STOP`, every START is refused, and the serial log prints `ESTOP response: N us`. Release by holding
+SW1 for 3 s; then START again normally.
 
-### Arduino CLI
-
-Arduino CLI can use the same locally installed board package and libraries as
-the Arduino environment. First identify the board and port instead of guessing:
-
-```powershell
-arduino-cli board list
-arduino-cli board listall "LilyGo T-Display S3"
+**UART commands** (full contract in [`docs/uart_spec.md`](docs/uart_spec.md)):
 ```
-
-Then compile with the exact FQBN reported for the selected board:
-
-```powershell
-arduino-cli compile --fqbn <ESP32_S3_FQBN> cooking_temperature_control
+HELP                 list commands
+STATUS               one status line now
+START | STOP         start / stop cooking
+TARGET <C>           e.g. TARGET 45.5   (range -5.0..100.0, else ERR OUT_OF_RANGE)
+MODE HEAT|COOL
+REPORT ON|OFF        periodic STATUS line every 2 s (default ON)
 ```
+Every reply starts with `OK` or `ERR` (`ERR UNKNOWN`, `ERR BAD_ARG`, `ERR OUT_OF_RANGE`, `ERR BUSY`,
+`ERR TOO_LONG` for a line over 63 characters).
 
-Upload only after confirming the connected port:
+## Firmware structure
+`setup()` / `loop()` in the `.ino` only call each module's `init` / `update`, in a fixed order
+(no `delay()`, no own FreeRTOS tasks):
 
-```powershell
-arduino-cli upload -p <PORT> --fqbn <ESP32_S3_FQBN> cooking_temperature_control
-```
+| Module | Responsibility |
+|---|---|
+| `safety.*` | the only module that drives the relay; hard limits, lockouts, min ON/OFF, watchdog, E-stop latch |
+| `sensors.*` | non-blocking DS18B20 reads (request, read 750 ms later, every 2 s), fault and stale detection |
+| `thermostat.*` | HEAT/COOL hysteresis decision (requests only) |
+| `timer.*`, `cooking.*`, `program.*` | cooking state, countdown, one START/STOP path, step programs |
+| `config_store.*` | all settings, range validation, deferred NVS save (5 s after the last change) |
+| `input.*` | ADKeyboard, START/STOP button, E-stop ISR |
+| `serial_cmd.*` | UART command parser and status report |
+| `display_ui.*` | TFT sprites, rendering at most every 200 ms |
+| `buzzer.*` | alarms and beeps |
+| `ble_service.*` | BLE infrastructure (future work) |
 
-The CLI does not automatically use the board and port currently selected in
-the Arduino IDE, so both values must be verified explicitly.
+Design documents: [`docs/architecture.md`](docs/architecture.md), decisions log
+[`docs/decisions.md`](docs/decisions.md), tests [`docs/test_plan.md`](docs/test_plan.md), course report
+[`docs/report/`](docs/report/).
 
-## Configuration
-Open `cooking_temperature_control/cooking_temperature_control.ino` and modify these variables as needed:
-- `remainingSeconds` — initial countdown time in seconds
-- `targetTemp` — desired target temperature (float)
-- `currentTemp` — current measured temperature (float)
-
-## Usage
-1. Build and upload the sketch to your Arduino board.
-2. Power the TFT display and the board.
-3. The screen shows the Timer, Target Temp, and Current Temp columns. The target column includes a visual HOT/COLD selector with HOT selected. The system starts in standby with the timer stopped.
-4. Press `SW4` on the ADKeyboard to move the selection forward: `ON/OFF` -> timer value -> target temperature -> `HOT/COLD` -> `ON/OFF`. Press `SW1` to move backward through the same order. The selected part blinks.
-5. `SW2` decreases the selected value and `SW3` increases it. On the timer field, a short press changes one second and holding changes one minute at a time. On the target temperature field, a short press changes one degree and holding changes five degrees at a time. On the ON/OFF and HOT/COLD fields, either button toggles the selected state.
-6. Press `SW5` briefly to start cooking. The display background changes to dark green as a running indicator. The timer counts down only when its separate `ON/OFF` setting is ON. Hold `SW5` for at least 1.2 seconds to stop cooking; the timer setting itself remains unchanged.
-
-The dynamic value areas are inset from the white column and header dividers so
-sprite refreshes do not cover the static frame.
-
-## Notes and Next Steps
-- The ADKeyboard uses SW1 and SW4 for navigation. SW2 decreases the selected
-	timer or target value, and SW3 increases it. SW5 starts cooking on a short
-	press and stops cooking on a long press.
-- The ADKeyboard resistor ladder is connected to `3.3V` through its internal pull-up. The current approximate decoded ADC ranges are SW1 `0-300`, SW2 `301-950`, SW3 `951-2250` (measured around `1703`), SW4 `2251-3000` (measured around `2790` on this board), SW5 `3001-3400`, and no button above `3400`.
-- The timer ON/OFF and HOT/COLD fields can be changed with SW2 or SW3 when
-	selected. Timer ON/OFF is independent from the SW5 cooking start/stop state.
-	Holding an action button repeats timer changes in one-minute steps or
-	target-temperature changes in five-degree steps.
-- Both DS18B20 sensors share GPIO `3` and are read every two seconds using
-	non-blocking conversion timing. Current Temp displays the arithmetic average
-	of all valid sensor readings.
-- If one sensor is disconnected, the average uses the remaining valid sensor.
-	If both sensors are disconnected or unavailable, the Current Temp field
-	displays `ERR`.
-
----
-Created from the `cooking_temperature_control.ino` sketch in this repository.
-
-
-
-
-
-
-
-
-
-
-0
+## Known limitations
+- The E-stop is software only; a hung loop falls back to the 5 s watchdog (relay OFF after reset).
+- Measured E-stop time excludes the button-to-ISR delay and the relay's mechanical release (lower bound).
+- ADKeyboard SW5 does not register on the available boards (hardware fault); START/STOP is on GPIO13.
+- BLE is infrastructure only in this version.
