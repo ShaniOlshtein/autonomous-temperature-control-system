@@ -328,3 +328,12 @@ Entry format:
 - Verified: compile exit 0. Assumed: E-stop wiring (E0), timing estimates. Unknown: all device behaviour of E-stop, sensor-average and UART (not uploaded, not bench-tested).
 - Open: human uploads and runs E0, S1-S6, S3b; Lead fills "actual" in report.html and re-renders the PDF; human merges develop -> main.
 
+- 2026-12-26 (later): human approved the upload in chat ("the board is connected, upload the code"). build-runner: build.ps1 exit 0 (688973 B 52%, globals 37336 B 11%), upload.ps1 -Port COM13 -Confirmed exit 0, hash verified at 0x10000. Flashed = develop 8ab4157. Not bench-tested yet.
+
+## 2026-12-26 — Human bench of develop 8ab4157 (course submission scenarios)
+- Human ran E0 and S1-S5 with the relay LED only (Lead guided step by step; results from the pasted Serial output and the human's report). S6 and S3b skipped by the human.
+- Results: E0 PASS (KEY = GPIO14 active LOW: decision 72 assumption confirmed, open question I2 closed). S1 PASS (relay LED did not light at first although firmware reported relay=ON; human fixed it, cause not stated). S2 PASS. S3 PASS. S4 PASS. S5 PASS: 5 presses 18/51/18/35/33 us (min 18, mean 31, max 51) vs target <= 100 ms; each release gave one harmless "repeat, already latched" line.
+- Lead: test_plan.md results filled, report.html "actual" column + measured E-stop time, report.pdf re-rendered (3 pages), open_questions I2 removed, G2 ADC values added.
+- Verified (human, device): items above. Not run: S6, S3b, COOL ON after 5 min min OFF in this session, UART START while latched.
+- Open: human merges develop -> main on GitHub; video.
+

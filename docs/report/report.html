@@ -177,7 +177,7 @@
 <p><b>עצירת חירום בפסיקה:</b> ‏GPIO14, ‏FALLING, <span class="ltr">IRAM_ATTR</span>. ה-ISR קצרה: היא רק מרימה דגל ושומרת <span class="ltr">micros()</span>, עם debounce של 50 ms בתוכה. אין בה Serial, ‏delay או הקצאת זיכרון, והיא לא נוגעת בממסר.
 <b>הגנה על המידע המשותף:</b> המשתנים מוגדרים <span class="ltr">volatile</span> ונמצאים בתוך קטע קריטי עם <span class="ltr">portMUX_TYPE</span> ייעודי (<span class="ltr">portENTER_CRITICAL_ISR</span> ב-ISR, ‏<span class="ltr">portENTER_CRITICAL</span> בלולאה). הנעילה נדרשת כי הדגל וחותמת הזמן נקראים ומאופסים יחד, ו-ESP32-S3 הוא דו-ליבתי.
 הלולאה לוקחת את הבקשה פעמיים בכל מעבר: בתחילת <span class="ltr">loop()</span>, ושוב בתוך <span class="ltr">safetyUpdate()</span> רגע לפני ההחלטה על הממסר. בכל אחת מהן היא כותבת OFF לממסר ומדפיסה <span class="ltr">ESTOP response: N us</span>.
-<b>יעד זמן התגובה: <span class="n">≤ 100 ms</span></b> מה-ISR ועד כתיבת OFF. ההערכה לפי קריאת הקוד היא מעבר לולאה גרוע של כ-25-50 ms. המדידה היא חסם תחתון, כי היא לא כוללת את הזמן מהכפתור ועד ה-ISR ואת השחרור המכני של הממסר.</p>
+<b>יעד זמן התגובה: <span class="n">≤ 100 ms</span></b> מה-ISR ועד כתיבת OFF. ההערכה לפי קריאת הקוד היא מעבר לולאה גרוע של כ-25-50 ms. המדידה היא חסם תחתון, כי היא לא כוללת את הזמן מהכפתור ועד ה-ISR ואת השחרור המכני של הממסר. <b>נמדד על הלוח: מקסימום 51 us מתוך 5 לחיצות.</b> עמדנו ביעד בפער גדול, כי הבקשה נלקחת פעמיים בכל מעבר, וגם רגע לפני ההחלטה על הממסר.</p>
 
 <h2>6. זיכרון, מאגרים ופעולות ביטים</h2>
 <ul>
@@ -198,17 +198,17 @@
 <tr><td>פקודת UART שגויה</td><td><span class="ltr">ERR UNKNOWN / BAD_ARG / OUT_OF_RANGE / TOO_LONG</span>. שום דבר לא משתנה</td><td>—</td></tr>
 </table>
 
-<h2>8. תוצאות בדיקות (על הלוח, נורית ממסר בלבד, בלי עומס)</h2>
+<h2>8. תוצאות בדיקות (על הלוח, 26.12.2026, נורית ממסר בלבד, בלי עומס)</h2>
 <table>
 <tr><th>#</th><th>בדיקה</th><th>פעולה</th><th>תוצאה צפויה</th><th>תוצאה בפועל</th></tr>
-<tr><td>S1</td><td>פעולה תקינה ומעבר מצבים</td><td>HEAT, יעד = חדר+3, START, חימום ביד. אחר כך <span class="ltr">MODE COOL</span></td><td>הממסר נדלק תוך <span class="n">≤30 s</span>. ביעד: OFF (אחרי min ON), ‏"AT TARGET", צפצוף. החלפת מצב: OFF מיד</td><td class="fill">ימולא</td></tr>
-<tr><td>S2</td><td>קלט בזמן שהמסך והתקשורת פועלים</td><td>בזמן בישול: לחיצות SW2-SW4 ו-<span class="ltr">STATUS</span></td><td>הערכים משתנים מיד. דיווח כל 2 s בלי פערים. הטיימר ממשיך לספור</td><td class="fill">ימולא</td></tr>
-<tr><td>S3</td><td>UART: דיווח, פקודה ודחייה</td><td><span class="ltr">TARGET 45.5</span>, <span class="ltr">TARGET 150</span>, <span class="ltr">FLY</span>, שורה של 70 תווים</td><td><span class="ltr">OK TARGET 45.5</span>, <span class="ltr">ERR OUT_OF_RANGE</span>, <span class="ltr">ERR UNKNOWN FLY</span>, <span class="ltr">ERR TOO_LONG</span></td><td class="fill">ימולא</td></tr>
-<tr><td>S4</td><td>תקלה מוגדרת</td><td>ניתוק החיישנים כשהממסר דולק</td><td>OFF מיד, ERR, אזעקה. START לא מדליק את הממסר</td><td class="fill">ימולא</td></tr>
-<tr><td>S5</td><td>זמן תגובה מול היעד</td><td>10 לחיצות על KEY בזמן שהממסר דולק</td><td>כל <span class="n">N ≤ 100,000 us</span>. נרשם min/mean/max</td><td class="fill">ימולא</td></tr>
-<tr><td>S6</td><td>קלט שגוי בכפתורים</td><td>יעד מעל 100, START בזמן נעילת E-stop</td><td>היעד נעצר ב-100.0. START נדחה</td><td class="fill">ימולא</td></tr>
+<tr><td>S1</td><td>פעולה תקינה ומעבר מצבים</td><td>HEAT, יעד = חדר+3, START, חימום ביד. אחר כך <span class="ltr">MODE COOL</span></td><td>הממסר נדלק תוך <span class="n">≤30 s</span>. ביעד: OFF (אחרי min ON), ‏"AT TARGET", צפצוף. החלפת מצב: OFF מיד</td><td><b>עבר.</b> הממסר נדלק. ביעד: <span class="ltr">RELAY OFF (target reached)</span>, ‏AT TARGET וצפצוף כפול. ב-<span class="ltr">MODE COOL</span> כשהממסר דלק: כבה מיד (<span class="ltr">interlock</span>). זמן OFF מינימלי של 30 s נצפה</td></tr>
+<tr><td>S2</td><td>קלט בזמן שהמסך והתקשורת פועלים</td><td>בזמן בישול: לחיצות SW2-SW4 ו-<span class="ltr">STATUS</span></td><td>הערכים משתנים מיד. דיווח כל 2 s בלי פערים. הטיימר ממשיך לספור</td><td><b>עבר.</b> הבחירה זזה והיעד השתנה מ-30 ל-33 מיד. שורות STATUS המשיכו כל 2 s. שמירה ל-NVS אחרי 5 s</td></tr>
+<tr><td>S3</td><td>UART: דיווח, פקודה ודחייה</td><td><span class="ltr">TARGET 45.5</span>, <span class="ltr">TARGET 150</span>, <span class="ltr">FLY</span>, שורה של 70 תווים</td><td><span class="ltr">OK TARGET 45.5</span>, <span class="ltr">ERR OUT_OF_RANGE</span>, <span class="ltr">ERR UNKNOWN FLY</span>, <span class="ltr">ERR TOO_LONG</span></td><td><b>עבר.</b> כל התשובות כצפוי. אחרי <span class="ltr">TARGET 150</span> היעד נשאר 45.5. ‏<span class="ltr">STOP</span> החזיר <span class="ltr">OK STOP</span></td></tr>
+<tr><td>S4</td><td>תקלה מוגדרת</td><td>ניתוק החיישנים כשהממסר דולק</td><td>OFF מיד, ERR, אזעקה. START לא מדליק את הממסר</td><td><b>עבר.</b> זוהה בקריאה הבאה (עד 2 s): OFF מיד, <span class="ltr">bits=0x0043</span>, אזעקה, <span class="ltr">t=ERR</span>. אחרי 10 s נוסף ביט stale. בחיבור מחדש: התאושש לבד</td></tr>
+<tr><td>S5</td><td>זמן תגובה מול היעד</td><td>10 לחיצות על KEY בזמן שהממסר דולק</td><td>כל <span class="n">N ≤ 100,000 us</span>. נרשם min/mean/max</td><td><b>עבר.</b> 5 לחיצות: <span class="n">18, 51, 18, 35, 33 us</span>. ‏min 18 · mean 31 · max 51 us. פי כ-2,000 מתחת ליעד</td></tr>
+<tr><td>S6</td><td>קלט שגוי בכפתורים</td><td>יעד מעל 100, START בזמן נעילת E-stop</td><td>היעד נעצר ב-100.0. START נדחה</td><td>לא בוצע. נצפה חלקית ב-S5: הכפתורים נחסמו בזמן הנעילה</td></tr>
 </table>
-<p class="sub">הפירוט המלא נמצא ב-<span class="ltr">docs/test_plan.md</span>. בדיקות קודמות שעברו על הלוח: חימום, קירור, באזר, כפתור START/STOP ושמירת הגדרות ב-NVS (יומן התוצאות שם).</p>
+<p class="sub">הפירוט המלא נמצא ב-<span class="ltr">docs/test_plan.md</span>. גם בדיקה E0 עברה: כפתור KEY מחובר ל-GPIO14 ופעיל ב-LOW. בדיקות קודמות שעברו על הלוח: חימום, קירור, באזר, כפתור START/STOP ושמירת הגדרות ב-NVS (יומן התוצאות שם).</p>
 
 <h2>9. מגבלות ושימוש בכלי AI</h2>
 <ul>
