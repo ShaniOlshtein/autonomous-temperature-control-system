@@ -1,6 +1,6 @@
 // DS18B20 temperature sensors (non-blocking reads). Owner: control-logic.
 // Stage 1 (decision 46): read by ROM address found at boot (E9), per-sensor validation,
-// disagreement and stale detection. Timing unchanged: read 750 ms after a request, new request
+// stale detection, and a large-difference WARNING (decision 67: never a fault). Timing unchanged: read 750 ms after a request, new request
 // every 2000 ms.
 #include <Arduino.h>
 #include <math.h>
@@ -34,8 +34,8 @@ static bool previousValid[TEMP_SENSOR_COUNT] = {};
 static float averageTemp = NAN;   // average of the latest read when all sensors are valid, else NAN
 static float hottestTemp = NAN;   // hottest valid sensor of the latest read, else NAN
 static float coldestTemp = NAN;   // coldest valid sensor of the latest read, else NAN (decision 64)
-static bool latestReadOk = false; // all sensors valid and in agreement in the latest read
-static bool disagree = false;
+static bool latestReadOk = false; // all sensors valid in the latest read (difference does not matter, decision 67)
+static bool disagree = false;     // WARNING only: all valid and max - min > SAFETY_SENSOR_WARN_DIFF_C
 static unsigned long lastFullyValidMillis = 0;
 static unsigned long lastReadMillis = 0;          // time of the latest read (valid or not)
 
@@ -169,8 +169,9 @@ void sensorsUpdate()
     }
 
     bool allValid = allSensorsFound && validSensorCount == TEMP_SENSOR_COUNT;
-    disagree = allValid && (maxValid - minValid) > SAFETY_SENSOR_MAX_DIFF_C;
-    latestReadOk = allValid && !disagree;
+    // Decision 67: a difference is a warning only (status bit 2); it never blocks control.
+    disagree = allValid && (maxValid - minValid) > SAFETY_SENSOR_WARN_DIFF_C;
+    latestReadOk = allValid;
     hottestTemp = validSensorCount > 0 ? maxValid : NAN;
     coldestTemp = validSensorCount > 0 ? minValid : NAN;
     averageTemp = allValid ? temperatureSum / validSensorCount : NAN;
@@ -186,7 +187,7 @@ void sensorsUpdate()
     Serial.print(TEMP_SENSOR_COUNT);
     if (disagree)
     {
-      Serial.print(" DISAGREE");
+      Serial.print(" DIFF>20");
     }
     Serial.println();
 
@@ -227,6 +228,16 @@ float sensorsGetColdestTemp()
 {
   // Same ageing rule as sensorsGetHottestTemp() (feeds the hard minimum, decision 64).
   return (millis() - lastReadMillis >= SAFETY_SENSOR_STALE_MS) ? NAN : coldestTemp;
+}
+
+float sensorsGetSensorTemp(uint8_t index)
+{
+  if (index >= TEMP_SENSOR_COUNT || !sensorFound[index] || !sensorValid[index])
+  {
+    return NAN;
+  }
+  // Same ageing rule as sensorsGetHottestTemp() (decision 68).
+  return (millis() - lastReadMillis >= SAFETY_SENSOR_STALE_MS) ? NAN : sensorTemp[index];
 }
 
 bool sensorsIsSensorFault(uint8_t index)

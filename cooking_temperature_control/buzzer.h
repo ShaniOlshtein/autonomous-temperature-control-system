@@ -5,11 +5,15 @@
 // thermostat, program), writes only BUZZER_PIN, uses millis() and never delay().
 //
 // LONG alarm (500 ms ON / 500 ms OFF, until buzzerSilence() or 2 min), started on:
-//  - a NEW safety fault: a 0->1 edge of any of these status bits (safetyGetStatusBits()):
-//    sensor 1 fault, sensor 2 fault, sensors disagree, sensor stale, over-temperature lockout,
-//    under-temperature lockout, wrong direction. Works whether cooking or not. Fault edges are
-//    evaluated only after a boot grace (BUZZER_BOOT_GRACE_MS), because the sensor fault bits are
-//    set at every boot until the first read; a fault still present after the grace alarms once.
+//  - a NEW safety fault: any armed one of these status bits (safetyGetStatusBits()) is set:
+//    sensor 1 fault, sensor 2 fault, sensor stale, over-temperature lockout,
+//    under-temperature lockout, wrong direction. The "sensors differ" bit 2 is a warning only and
+//    never sounds (decision 67). Fault alarms start ONLY while cooking is active
+//    (timerIsCookingActive() || programIsRunning(), decision 68); a fault present while not
+//    cooking stays armed and alarms right after the next START. Fault bits are evaluated only
+//    after a boot grace (BUZZER_BOOT_GRACE_MS), because the sensor fault bits are set at every
+//    boot until the first read. An alarm already sounding when cooking stops keeps sounding until
+//    buzzerSilence() or 2 min.
 //    A fault bit that already alarmed alarms again only after it was clear continuously for
 //    BUZZER_FAULT_REARM_MS (a flapping sensor does not keep restarting the alarm).
 //  - the timer finishing (0->1 edge of timerIsFinished()),

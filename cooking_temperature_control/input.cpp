@@ -7,6 +7,12 @@
 // Decision 66: every debounced press (SW1-SW5, external button) first calls buzzerSilence(); a press
 // that silenced a sounding long alarm is consumed (no navigation, no edit, no START arming), but a
 // STOP hold from that same press still fires. Accepted SW1-SW4 presses call displayUiNoteUserActivity().
+// Decisions 69, 72: software emergency stop. A FALLING-edge interrupt on ESTOP_BUTTON_PIN only sets a
+// request flag and a micros() stamp; control-logic takes it with inputTakeEstopRequest() and latches
+// the stop (safety.*). While latched: START is not armed/refused on SW5 and the external button,
+// SW1-SW4 only log "ignored (STOP latched)", a running long-press edit stops, and holding SW1 for
+// ESTOP_RELEASE_HOLD_MS (press begun while latched) calls safetyEstopRelease(). STOP holds still work.
+// This is a SOFTWARE stop, NOT a certified emergency stop (decision 69).
 // Buttons only write state/settings through cooking.*, timer.* and config_store.* setters; never relays.
 #include <Arduino.h>
 #include "pins.h"
@@ -17,6 +23,7 @@
 #include "cooking.h"
 #include "program.h"
 #include "buzzer.h"
+#include "safety.h"
 
 static unsigned long lastAdKeyDebounceMillis = 0;
 static int lastAdKeyReading = 0;
@@ -62,6 +69,47 @@ static bool extStartArmed = false;
 // boot is never armed for START.
 static unsigned long extIdleStartMillis = 0;
 static bool extIdleInitialised = false;
+
+// Decisions 69, 72: software emergency stop on ESTOP_BUTTON_PIN (FALLING edge = press, active LOW).
+static_assert(ESTOP_BUTTON_ACTIVE_LEVEL == LOW, "estopIsr uses FALLING: ESTOP_BUTTON_ACTIVE_LEVEL must be LOW");
+// Edges closer than this to the last ACCEPTED edge are contact bounce and are ignored.
+static const uint32_t ESTOP_DEBOUNCE_US = 50000UL; // 50 ms
+// SW1 hold time that releases a latched STOP (counted only from a press that began while latched).
+static const unsigned long ESTOP_RELEASE_HOLD_MS = 3000UL;
+// Dedicated spinlock for the ISR <-> loop() hand-off below. The two muxes in ble_service.cpp
+// (s_queueMux, s_snapMux) guard unrelated BLE data; reusing one would make the E-stop ISR wait on
+// BLE critical sections (and BLE on the ISR) and couple two modules that must stay independent.
+static portMUX_TYPE s_estopMux = portMUX_INITIALIZER_UNLOCKED;
+// Shared with the ISR: written only inside s_estopMux, so volatile + spinlock.
+static volatile bool s_estopRequested = false;     // a press not yet taken by loop()
+static volatile uint32_t s_estopIsrMicros = 0;     // micros() of the first edge of that request
+static volatile bool s_estopEdgeSeen = false;      // an edge was accepted at least once
+static volatile uint32_t s_estopLastEdgeMicros = 0; // micros() of the last accepted edge
+// SW1 release-hold state (loop context only).
+static bool sw1ReleaseCounting = false;  // current SW1 press began while latched
+static bool sw1ReleaseFired = false;     // safetyEstopRelease() already called for this press
+static unsigned long sw1ReleasePressMillis = 0;
+
+// ISR: only spinlock, micros(), the 50 ms filter and flag + stamp. No Serial, delay, allocation
+// or other calls. micros() is ISR-safe in the ESP32 Arduino core (ARDUINO_ISR_ATTR).
+// A request that is still pending keeps its first stamp, so the measured time starts at the
+// first press, not at a later bounce or re-press.
+static void IRAM_ATTR estopIsr()
+{
+  portENTER_CRITICAL_ISR(&s_estopMux);
+  uint32_t nowUs = (uint32_t)micros();
+  if (!s_estopEdgeSeen || (uint32_t)(nowUs - s_estopLastEdgeMicros) >= ESTOP_DEBOUNCE_US)
+  {
+    s_estopEdgeSeen = true;
+    s_estopLastEdgeMicros = nowUs;
+    if (!s_estopRequested)
+    {
+      s_estopRequested = true;
+      s_estopIsrMicros = nowUs;
+    }
+  }
+  portEXIT_CRITICAL_ISR(&s_estopMux);
+}
 
 static void moveSelection(int direction)
 {
@@ -168,6 +216,14 @@ static void handleActionButton(int button)
 // before SW5_STOP_PRESS_MS. `source` is only used for the log line.
 static void handleStartPress(const char *source)
 {
+  // Decision 72: an armed START whose release comes after the STOP latched is refused
+  // (cookingStartManual() also returns COOKING_BUSY then; this keeps the log and colour clean).
+  if (safetyIsEstopLatched())
+  {
+    Serial.print(source);
+    Serial.println(" START refused (STOP latched)");
+    return;
+  }
   Serial.print(source);
   Serial.println(" short press: START");
   // Stage 3 (decision 52): one START path shared with BLE.
@@ -206,8 +262,30 @@ static void updateLongPress()
     return;
   }
 
+  // Decision 72: SW1 held for ESTOP_RELEASE_HOLD_MS (press begun while latched) releases the STOP,
+  // once per press. Nothing else happens on that press or its release.
+  if (adKeyState == 1)
+  {
+    if (sw1ReleaseCounting && !sw1ReleaseFired && safetyIsEstopLatched()
+        && millis() - sw1ReleasePressMillis >= ESTOP_RELEASE_HOLD_MS)
+    {
+      sw1ReleaseFired = true;
+      Serial.println("SW1 held 3 s: STOP released (relay stays OFF, START needed)");
+      safetyEstopRelease();
+    }
+    return;
+  }
+
   if (adKeyState != 2 && adKeyState != 3)
   {
+    return;
+  }
+
+  // Decision 72: a latched STOP ends a running long-press edit at once; it does not resume on
+  // this press after a release.
+  if (safetyIsEstopLatched())
+  {
+    actionPressAccepted = false;
     return;
   }
 
@@ -275,6 +353,12 @@ static void updateExtButton(unsigned long now)
       }
       // Armed only after the button's own 300 ms idle guard and with the ADKeyboard idle.
       extStartArmed = !silenced && (adKeyState == 0) && (now - extIdleStartMillis >= SW5_START_IDLE_MS);
+      // Decision 72: never armed while the STOP is latched (the STOP hold below still works).
+      if (safetyIsEstopLatched())
+      {
+        extStartArmed = false;
+        Serial.println("Ext button START refused (STOP latched)");
+      }
       if (sw5StartArmed)
       {
         sw5StartArmed = false;
@@ -311,6 +395,30 @@ void inputInit()
   analogSetPinAttenuation(ADKEY_OUT_PIN, ADC_11db);
   // Decision 61: external button to GND, internal pull-up, active level from pins.h.
   pinMode(START_STOP_BUTTON_PIN, INPUT_PULLUP);
+  // Decisions 69, 72: E-stop button. ASSUMPTION: wiring per the LilyGO schematic as extracted by
+  // the Lead (KEY to GND, R3 100K external pull-up to 3V3, C14 100nF to GND; KEY -> GPIO14). The
+  // KEY->GPIO14 link and the active level (HIGH at rest, LOW pressed) are ASSUMED until the human's
+  // board check. INPUT_PULLUP is harmless in parallel with the external 100K pull-up.
+  pinMode(ESTOP_BUTTON_PIN, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(ESTOP_BUTTON_PIN), estopIsr, FALLING);
+}
+
+bool inputTakeEstopRequest(uint32_t* isrMicros)
+{
+  // Loop context only. Copy and clear under the same spinlock the ISR uses.
+  bool requested;
+  uint32_t stamp;
+  portENTER_CRITICAL(&s_estopMux);
+  requested = s_estopRequested;
+  stamp = s_estopIsrMicros;
+  s_estopRequested = false;
+  portEXIT_CRITICAL(&s_estopMux);
+
+  if (requested && isrMicros != nullptr)
+  {
+    *isrMicros = stamp;
+  }
+  return requested;
 }
 
 void inputUpdate()
@@ -362,6 +470,18 @@ void inputUpdate()
       sw5StartArmed = false;
     }
 
+    // Decision 72: end of a SW1 press that was counting toward the STOP release. A dropout of
+    // ADKEY_DEBOUNCE_MS or more ends the press too, so the 3 s count restarts on the next press.
+    if (previousState == 1 && sw1ReleaseCounting)
+    {
+      if (!sw1ReleaseFired && safetyIsEstopLatched())
+      {
+        Serial.println("SW1 released before 3 s: STOP stays latched");
+      }
+      sw1ReleaseCounting = false;
+      sw1ReleaseFired = false;
+    }
+
     // Decision 61: any ADKeyboard press disarms a held external button's START.
     if (adKeyState != 0 && extStartArmed)
     {
@@ -383,6 +503,7 @@ void inputUpdate()
     }
 
     bool editsBlocked = programIsRunning();
+    bool estopLatched = safetyIsEstopLatched();
     if (adKeyState == 5)
     {
       sw5PressMillis = now;
@@ -390,6 +511,28 @@ void inputUpdate()
       // Decision 61: also requires the external button idle at press start.
       sw5StartArmed = !silenced && (previousState == 0)
                       && (now - debouncedIdleStartMillis >= SW5_START_IDLE_MS) && !extPressed;
+      // Decision 72: never armed while the STOP is latched (the STOP hold still works).
+      if (estopLatched)
+      {
+        sw5StartArmed = false;
+        Serial.println("SW5 START refused (STOP latched)");
+      }
+    }
+    else if (estopLatched && adKeyState >= 1 && adKeyState <= 4)
+    {
+      // Decision 72: SW1-SW4 do nothing else while latched (before the "silenced" branch, so a
+      // press that silenced the buzzer still counts toward the SW1 release hold).
+      if (adKeyState == 1)
+      {
+        sw1ReleaseCounting = true;
+        sw1ReleaseFired = false;
+        sw1ReleasePressMillis = now;
+        Serial.println("Buttons: SW1 ignored (STOP latched); hold 3 s to release");
+      }
+      else
+      {
+        Serial.println("Buttons: ignored (STOP latched)");
+      }
     }
     else if (silenced)
     {

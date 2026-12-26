@@ -25,13 +25,13 @@ All module files (`.ino`, `.cpp`, `.h`) live in the sketch folder `cooking_tempe
 | `ble_service.*` | ble-service | GATT, security, notifications | 3 |
 
 ## Rules
-- BLE, display and buttons only call `config_store` setters. Only thermostat and safety touch relays.
+- BLE, UART, display and buttons only call `config_store` setters. Only thermostat and safety touch relays.
 - The control loop keeps working without BLE. Settings are applied at the next control tick.
 - Range validation: only in `config_store` setters (they return a status code). Hard limits: constants in `safety.h`; `config_store` static_asserts its ranges stay below them and never defines them; `safety.*` clamps at run time. Both layers protect independently.
 - Setting vs state: the timer **duration** is a setting; the **remaining time** is runtime state in `timer.*`. Only the duration is saved to flash.
 - Conflict rule: last write wins (`config_store`); local changes are notified to BLE.
-- Init order in `setup()` (Stage 1): `safetyInit()` first (both relay pins preset with `gpio_set_level` to `RELAY_INACTIVE_LEVEL`, then `pinMode`), `buzzerInit()` (buzzer pin preset inactive, decision 66), Serial, `configInit()` (NVS load), display backlight, input, sensors, display, `bleServiceInit()` (blocks while the BLE host starts; relays already OFF), and `safetyEnableWatchdog()` last.
-- Loop order (Stage 3): input, config (deferred NVS save), BLE (applies queued writes and commands), display blink, sensors, timer, program, thermostat, safety, buzzer (reads status/timer/target-reached edges, decision 66), display redraw, display render.
+- Init order in `setup()` (Stage 1): `safetyInit()` first (both relay pins preset with `gpio_set_level` to `RELAY_INACTIVE_LEVEL`, then `pinMode`), `buzzerInit()` (buzzer pin preset inactive, decision 66), Serial, `configInit()` (NVS load), `serialCmdInit()` (UART commands, decision 74), display backlight, input, sensors, display, `bleServiceInit()` (blocks while the BLE host starts; relays already OFF), and `safetyEnableWatchdog()` last.
+- Loop order (Stage 3; E-stop take first since decision 72; UART commands after BLE since decision 74): E-stop, input, config (deferred NVS save), BLE (applies queued writes and commands), UART commands (`serialCmdUpdate()`), display blink, sensors, timer, program, thermostat, safety, buzzer (reads status/timer/target-reached edges, decision 66), display redraw, display render.
 - START/STOP (Stage 3, `cooking.*`, owner control-logic): one path for buttons and BLE: `cookingStartManual()`, `cookingStop()`, `cookingStartProgram()`.
 - Programs (Stage 2, `program.*`, owner control-logic): runs the program stored by `config_store`; the thermostat uses the step target while a program runs.
 - The thermostat only returns a request (`THERMOSTAT_OFF_NOW` / `THERMOSTAT_OFF` / `THERMOSTAT_HEAT_ON` / `THERMOSTAT_COOL_ON`; safety honours an ON only if it matches the current mode (decisions 62-64)); `safety` decides and is the only module that writes relay pins. OFF_NOW (fault, lockout, stop, timer finished, COLD) is immediate; a hysteresis OFF waits for `SAFETY_MIN_ON_MS`; ON waits for `SAFETY_MIN_OFF_MS`.

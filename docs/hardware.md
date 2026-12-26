@@ -19,7 +19,7 @@ Rows marked **(general ESP32-S3 knowledge)** are NOT from the LilyGO files: veri
 | 15 | LCD/board power-on enable | LilyGO |
 | 4 | Battery voltage measurement (LCD_BAT_VOLT) | LilyGO |
 | 0 | BOOT button (strapping) | LilyGO |
-| 14 | Second onboard button | LilyGO |
+| 14 | Second onboard button (S3 KEY); used as the software emergency stop input (`ESTOP_BUTTON_PIN`, decision 69) | LilyGO |
 | 19, 20 | Native USB D-/D+ (not on the header) | general ESP32-S3 knowledge |
 | 26–37 | Internal flash / octal PSRAM | general ESP32-S3 knowledge |
 
@@ -108,6 +108,26 @@ Analysis: with only one channel ever ON (CH2 since decision 65), the module draw
 - Long wires (for example to a button on an enclosure) can pick up noise with only the weak internal pull-up and cause false presses. If that happens on the bench, add an external **10 kOhm pull-up from GPIO13 to 3.3V** and/or a **100 nF capacitor from GPIO13 to GND**. Debouncing is done in firmware (`input.*`).
 - Bench test: the input reads not pressed (HIGH) at rest and pressed (LOW) only while the button is held. If it reads pressed all the time or never, the wrong pair of legs is wired.
 
+## Software emergency stop button (decisions 69, 72)
+**This is a SOFTWARE stop, NOT a certified emergency stop. An independent hardware cut-off switch on the mains side remains required** (see "Before connecting mains").
+
+Source facts (Lead's text extraction of the official schematic `schematic/T_Display_S3.pdf`, dated 4/29/2024):
+- Onboard push button **S3** (SW-PB) between net **KEY** and **GND**.
+- **R3 100K** from KEY to **VDD3V3** (external pull-up).
+- **C14 100nF** from KEY to GND.
+- The KEY -> GPIO14 link was **not readable** in the extracted schematic text. It rests on the official example `examples/factory/pin_config.h` (`#define PIN_BUTTON_2 14`) and `examples/factory/factory.ino` (`OneButton button2(PIN_BUTTON_2, true)`, i.e. active LOW).
+
+Assignment: `ESTOP_BUTTON_PIN` = 14, `ESTOP_BUTTON_ACTIVE_LEVEL` = LOW (in `pins.h`). Firmware: `INPUT_PULLUP` + FALLING-edge interrupt (the internal pull-up is redundant with R3 but harmless).
+
+Status: **ASSUMED** until the human's board check: the pin reads HIGH at rest and LOW only while the button is pressed.
+
+Notes:
+- Release (rising) edge time constant: firmware also enables `INPUT_PULLUP`, which is in parallel with R3, so tau = (R3 || R_internal) x C14, which is **less than 10 ms** (10 ms would be R3 alone). The internal pull-up value is not in this repo (typically tens of kOhm: **general ESP32-S3 knowledge, verify against the Espressif datasheet**). ASSUMED example only: with R_internal = 45 kOhm, R3 || R_internal ≈ 31 kOhm and tau ≈ 3 ms. The slow edge still helps against release bounce. The press edge is fast (switch discharges C14 directly). Firmware still debounces (decision 69: 50 ms).
+- The slow rising edge on release can create extra FALLING edges if the GPIO input hysteresis is insufficient (hysteresis: unknown, datasheet not in repo). Firmware treats a repeated FALLING edge while the stop is already latched as harmless.
+- GPIO14 is not a strapping pin (strapping pins 0, 3, 45, 46): **general ESP32-S3 knowledge, verify against the Espressif datasheet**. Pressing it during reset/boot does not change the boot mode.
+- Digital input only: never read as analog or touch (GPIO14 ADC2/touch functions: general ESP32-S3 knowledge; with R3 and C14 on the net such readings would be meaningless anyway).
+- Onboard button: needs no external wiring. GPIO14 is not in this file's list of header pins; whether it is also broken out: unknown, and not needed.
+
 ## Buzzer (decision 66)
 - Part: active buzzer (has its own oscillator): plain digital ON/OFF, no PWM/tone. `BUZZER_ACTIVE_LEVEL` HIGH = buzzing; `BUZZER_INACTIVE_LEVEL` derived, in `pins.h`.
 - Final wiring (NPN low-side switch):
@@ -138,4 +158,5 @@ Software cannot certify any of this. Until every item is done and the human give
 - ADKeyboard OUT -> GPIO2 (ADC, 11 dB). Decoded ranges: SW1 0-300, SW2 301-950, SW3 951-2250 (about 1703 measured 2026-11-22), SW4 2251-3000 (about 2790 measured 2026-11-22; about 2664 earlier), SW5 3001-3400, no button above 3400.
 - 2x DS18B20: VDD -> 3.3V, GND -> GND, DQ -> GPIO3 (shared), one 4.7k pull-up between DQ and 3.3V.
 - External START/STOP button (decision 61): GPIO13 -> button (two diagonal legs) -> GND, internal pull-up, active LOW.
+- Software emergency stop (decisions 69, 72): onboard button S3 KEY on GPIO14 (no external wiring; R3 100K pull-up and C14 100nF onboard), active LOW (ASSUMED until the board check).
 - Active buzzer (decision 66): buzzer "+" -> 5V, other leg -> BC547 collector, emitter -> GND; GPIO21 -> about 1 kOhm -> base; 100 kOhm base -> GND. Active HIGH.

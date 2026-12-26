@@ -293,3 +293,38 @@ Entry format:
 - Verified (human, device): items above. Unknown: remaining K/A steps, CH1, BLE hysteresis characteristics
 - Open items: remaining bench steps; human merges develop -> main; AGENTS.md buzzer.* row and CLAUDE.md step 11 (human files); .claude/settings.json uncommitted
 - 2026-12-08 (later): human reports the remaining bench tests pass except edge cases (not run). Asked to push the docs and move to the BLE part next
+
+## 2026-12-08 — Sensor average, per-sensor BLE temps, fault alarm only while cooking (decisions 67, 68)
+- Branch: feat/sensor-average (from develop 8174cf0), via git-release.
+- Delegated: control-logic (safety.h/.cpp, sensors.h/.cpp, buzzer.h/.cpp), display-ui (display_ui.h/.cpp), ble-service (ble_service.cpp, docs/ble_spec.md), build-runner (compile), qa-safety (review). Lead: decisions.md rows 67-68, test_plan.md (section D67, old DISAGREE steps superseded), open_questions.md H1-H2.
+- Result: contracts (safety.h, ble_spec.md) approved by the human. Compiled: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1`, exit 0, 676833 bytes (51%), globals 36640 (11%), no errors, no project warnings. qa-safety: APPROVED FOR COMPILE AND BENCH TEST (4 non-blocking findings: test plan updated; H1, H2 open; heater may run with one sensor near 105 by design of decision 67).
+- Verified: compile exit 0. Assumed: hard min unchanged; missing sensor stays a fault. Unknown: all hardware behaviour (not uploaded, not bench-tested).
+- Open: upload (needs human approval + port), bench D1-D10, commit + merge into develop, H1.
+
+## 2026-12-11 — E-stop implementation: software emergency stop on GPIO14 interrupt (feature/estop-isr, decisions 69-72)
+- Branch: sensor-average committed on feat/sensor-average as 69ccbb6 (decision 71 exception, NOT bench-tested, not merged); feature/estop-isr created from 69ccbb6 (git-release). Not pushed.
+- Delegated: hardware-pins (pins.h ESTOP_BUTTON_PIN 14 / ACTIVE LOW, hardware.md section), display-ui (input.h/.cpp ISR + dedicated portMUX + inputTakeEstopRequest + SW1 3 s release + START guard; display_ui.cpp "STOP"), control-logic (safety.h/.cpp latch, safetyEstopUpdate first in loop(), cooking.cpp START refusal COOKING_BUSY, .ino), ble-service (ble_spec.md text only), build-runner (compile), qa-safety (review). Lead: decisions 69-72, test_plan section E, docs/for_humans/estop_explained.md.
+- GPIO14 wiring: Lead extracted the official schematic text (S3 KEY to GND, R3 100K pull-up, C14 100nF); KEY->GPIO14 from pin_config.h PIN_BUTTON_2. ASSUMED until the human's board check.
+- Compile: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1`, exit 0, 680633 bytes (51%), globals 37272 (11%), no errors, no project warnings (incremental build). Core 3.3.11 esp32s3 sdkconfig: CONFIG_ARDUINO_ISR_IRAM and CONFIG_GPIO_CTRL_FUNC_IN_IRAM not set (ISR deferred during flash writes).
+- qa-safety: APPROVED FOR COMPILE AND BENCH TEST. Doc findings 1-2 fixed by the Lead (explainer + E7). Open: finding 3 (a press after safetyEstopUpdate() in a pass leaves that pass unlatched: possible one-pass relay ON pulse; optional fix = also take the request inside safetyUpdate()), finding 4 (release bounce through slow RC edge; hardware.md "≈10 ms" wording ignores INPUT_PULLUP in parallel — hardware-pins), finding 5 (attachInterrupt failure is silent), finding 6 (micros wrap 1e-5 per press).
+- Worst-case loop() blocking (by reading, control-logic + display-ui): DS18B20 request ~2 ms (async), read of 2 sensors ~23 ms once every 2 s (Verified-by-reading); OneWire interrupt-off windows <= ~70 us (delays the ISR stamp only); display render ~5-12 ms, static redraw + render ~12-25 ms (Assumed); NVS save a few ms, page erase tens of ms, theoretical few hundred ms (Assumed / flash chip Unknown); BLE unknown, probably < few ms; Serial non-blocking (Verified-by-reading). Typical worst pass ~25-50 ms; with an NVS erase up to tens-hundreds of ms; > 5 s = watchdog reboot (relays OFF).
+- Verified: compile exit 0. Assumed: GPIO14 wiring, timing estimates. Unknown: all device behaviour (not uploaded).
+- Open: human decision on finding 3; upload approval; bench E0-E7; commit + PR to develop after the bench test.
+
+## 2026-12-11 — Finding 3 fix, recompile; docs/report_facts.md (read-only task)
+- Finding 3 (decision 73): control-logic moved the E-stop handling into estopTakeAndHandle(), called first in loop() and again in safetyUpdate() before the relay decision. hardware-pins corrected the RC wording. Lead: .gitignore (.claude/settings.json, .claude/settings.local.json; settings.json still tracked, untracking awaits the human), open_questions I1-I2.
+- Compile: tools/build.ps1, exit 0, 680677 bytes (51%), globals 37272 (11%), no errors, no project warnings (incremental; build.ps1 has no clean option). qa-safety re-review: running.
+- Lead wrote docs/report_facts.md (course report facts, file:line + Verified/Assumed/Unknown/MISSING) by reading the code; no code changed, no extra build (Flash/RAM lines from the compile above). MISSING found: UART input/commands, PWM, I2C, real SPI, own FreeRTOS tasks, stack high-water marks, free-heap print, backlight dimming, direct register access.
+- Open: qa re-review verdict; upload approval; bench E0-E7; settings.json untracking decision; build-runner questions (clean-build switch in build.ps1; repo in OneDrive vs decision 24 C:\dev path).
+- 2026-12-11 (later): qa-safety re-review of the finding 3 fix: APPROVED FOR COMPILE AND BENCH TEST; residual microsecond window (finding 1) documented; E2b/E2c added to test_plan; settings.json still tracked (finding 5, human decision pending).
+
+## 2026-12-26 — Course submission package (decision 74)
+- Human: accepted all Lead recommendations, blanket approval, solo submission with a video. Decision 74 recorded; AGENTS.md ownership row `serial_cmd.*` -> control-logic added by the Lead under that approval.
+- git-release: E-stop work committed on feature/estop-isr as c27288b (NOT bench-tested, decision 74 exception); branch feat/submission created from it.
+- Lead: docs/uart_spec.md (contract), README.md rewritten (English), docs/report/report.html + report.pdf (Hebrew, 3 pages, Edge headless), test_plan "Course submission scenarios" S1-S6 + S3b, docs/architecture.md init/loop order, docs/for_humans/submission_guide.md (study guide, checklist, video script).
+- control-logic: serial_cmd.h/.cpp (new), .ino (include, serialCmdInit after configInit, serialCmdUpdate after bleServiceUpdate).
+- build-runner: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1`, exit 0, 688973 bytes (52%), globals 37336 (11%), no errors, no project warnings.
+- qa-safety: APPROVED FOR COMPILE AND BENCH TEST; findings 1-3 (docs) applied to uart_spec.md; edge cases added as S3b.
+- Verified: compile exit 0. Assumed: E-stop wiring (E0), timing estimates. Unknown: all device behaviour of E-stop, sensor-average and UART (not uploaded, not bench-tested).
+- Open: human uploads and runs E0, S1-S6, S3b; Lead fills "actual" in report.html and re-renders the PDF; human merges develop -> main.
+

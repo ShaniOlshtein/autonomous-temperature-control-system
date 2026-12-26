@@ -63,11 +63,12 @@ constexpr unsigned long SAFETY_MIN_OFF_COOL_MS = 300000UL;
 constexpr unsigned long SAFETY_WRONG_DIR_MS = 600000UL;
 constexpr float SAFETY_WRONG_DIR_C = 1.0f;
 
-// Two valid sensors that differ by more than this (degrees C) = "sensors disagree" fault.
-// ASSUMED (decision 44) — human approval required before a heater is connected
-constexpr float SAFETY_SENSOR_MAX_DIFF_C = 5.0f;
+// Two valid sensors that differ by more than this (degrees C) = "sensors differ" WARNING only
+// (status bit 2, shown on BLE). Never a fault: no relay OFF, no lockout, no buzzer; control uses the
+// average of the sensors (decision 67). Human-approved value (decision 67).
+constexpr float SAFETY_SENSOR_WARN_DIFF_C = 20.0f;
 
-// No fully valid sensor reading for this long (ms) = "sensor stale" fault.
+// No reading with all sensors valid for this long (ms) = "sensor stale" fault.
 // ASSUMED (decision 44) — human approval required before a heater is connected
 constexpr unsigned long SAFETY_SENSOR_STALE_MS = 10000UL;
 
@@ -89,7 +90,7 @@ constexpr bool SAFETY_DRY_RUN = false;
 // ---- Status bits (docs/ble_spec.md "Status bits", see safetyGetStatusBits())
 constexpr uint16_t SAFETY_STATUS_SENSOR1_FAULT   = 1u << 0;
 constexpr uint16_t SAFETY_STATUS_SENSOR2_FAULT   = 1u << 1;
-constexpr uint16_t SAFETY_STATUS_SENSORS_DISAGREE = 1u << 2;
+constexpr uint16_t SAFETY_STATUS_SENSORS_DISAGREE = 1u << 2;  // sensors differ by more than SAFETY_SENSOR_WARN_DIFF_C (warning only, not a fault)
 constexpr uint16_t SAFETY_STATUS_OVERTEMP_LOCKOUT = 1u << 3;
 constexpr uint16_t SAFETY_STATUS_HEATER_ON       = 1u << 4;  // relay ON, switched ON in HEAT mode
 constexpr uint16_t SAFETY_STATUS_COOLER_ON       = 1u << 5;  // relay ON, switched ON in COOL mode (same relay)
@@ -138,3 +139,31 @@ bool safetyIsWrongDirectionFault();
 
 // Status bitmask (SAFETY_STATUS_* above, docs/ble_spec.md section 12).
 uint16_t safetyGetStatusBits();
+
+// ---- Software emergency stop (decisions 69, 72)
+// This is a SOFTWARE stop, NOT a certified emergency stop. An independent hardware cut-off switch
+// on the mains side remains required.
+// Button: ESTOP_BUTTON_PIN (pins.h). The ISR in input.* only records the press; the relay is
+// switched here, in the loop task. The latch lives in RAM only: a reset clears it (relays are OFF
+// and cooking is inactive after boot anyway). The latch is a fault for safetyUpdate() (relay stays
+// OFF). It has no status bit and is not in the buzzer fault mask (decision 69, ASSUMED by the Lead).
+
+// FIRST call in loop(). Takes a pending request from inputTakeEstopRequest() (input.h). On a
+// request: drives the controlled relay pin (RELAY_HEATER_PIN) to RELAY_INACTIVE_LEVEL at once (no
+// minimum-ON wait) and re-asserts RELAY_COOLER_PIN inactive, takes micros() right after the write,
+// records the relay as OFF (the minimum-OFF time restarts only if the relay was ON), calls
+// cookingStop(), latches the stop and prints "ESTOP response: <N> us" (ISR stamp to relay OFF,
+// wrap-safe; includes the wait for this loop() pass). A request while already latched is handled
+// and printed again, marked "(repeat, already latched)". safetyUpdate() also takes a pending
+// request (same routine, same print) right before its relay decision, so a press later in the
+// pass cannot let the relay switch ON in that pass.
+void safetyEstopUpdate();
+
+// True while the software emergency stop is latched. While latched every START is refused
+// (cooking.* returns COOKING_BUSY) and the relay stays OFF.
+bool safetyIsEstopLatched();
+
+// Releases the latch (input.* calls it after SW1 is held 3 s while latched, decision 69): the
+// state is IDLE with the relay OFF; nothing starts (a normal START is needed). Prints one line.
+// No-op when not latched.
+void safetyEstopRelease();

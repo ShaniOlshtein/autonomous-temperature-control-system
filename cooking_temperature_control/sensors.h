@@ -15,6 +15,7 @@ void sensorsInit();
 void sensorsUpdate();
 
 // Average of the sensors in C. NAN when sensorsOk() is false (any fault) or before the first read.
+// Used for control even when the sensors differ a lot (decision 67).
 // (Name kept from Stage 0: display_ui.cpp calls it.)
 float sensorsGetCurrentTemp();
 
@@ -32,13 +33,20 @@ float sensorsGetColdestTemp();
 // latest reading was invalid. Out-of-range index => true.
 bool sensorsIsSensorFault(uint8_t index);
 
-// True when the latest read had all sensors valid and they differ by more than SAFETY_SENSOR_MAX_DIFF_C.
+// Temperature of sensor `index` (0-based, index 0 = sensor 1) in C. NAN when the index is out of
+// range, the sensor was not found at boot, its latest reading was invalid, or the latest read is
+// older than SAFETY_SENSOR_STALE_MS (same ageing rule as sensorsGetHottestTemp()). Decision 68.
+float sensorsGetSensorTemp(uint8_t index);
+
+// WARNING only (decision 67): true when the latest read had all sensors valid and they differ by
+// more than SAFETY_SENSOR_WARN_DIFF_C. Feeds status bit 2 only; never a fault, never turns the relay OFF.
 bool sensorsIsDisagree();
 
-// True when there was no fully valid reading (all sensors valid, no disagreement) for
-// SAFETY_SENSOR_STALE_MS, counted from sensorsInit().
+// True when there was no reading with all sensors valid for SAFETY_SENSOR_STALE_MS, counted from
+// sensorsInit(). The difference between the sensors does not matter (decision 67).
 bool sensorsIsStale();
 
 // True only when all TEMP_SENSOR_COUNT sensors were found at boot, the latest read had every
-// sensor valid, they agree, and the data is not stale. The relay may be ON only when true.
+// sensor valid, and the data is not stale. The difference between the sensors does not matter
+// (decision 67). The relay may be ON only when true.
 bool sensorsOk();

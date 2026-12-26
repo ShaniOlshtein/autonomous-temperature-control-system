@@ -96,7 +96,7 @@ From qa-safety, 2026-11-22 (APPROVED FOR COMPILE AND BENCH TEST). Heater disconn
 7. Heating ON: target = room + 5 °C, HOT, timer OFF, START. After >= 30 s from boot: relay CLICKS, LED on, V1 about 3.3 V, COM-NO closed, "HEATER ON". LED without click => stop and report (GPIO drive margin).
 8. Unplug sensor 1 while ON: OFF within 2-3 s (not 30 s), "HEATER OFF (fault/limit)", ERR. Replug: ON only >= 30 s after the OFF.
 9. Both unplugged: OFF at once; stale=1 after about 10 s.
-10. Warm only sensor 1 (hand / warm water) > 5 °C above sensor 2: DISAGREE, OFF at once, ERR; clears at <= 5 °C.
+10. (Superseded by decision 67, see section D67.) ~~Warm only sensor 1 > 5 °C above sensor 2: DISAGREE, OFF at once, ERR.~~
 11. Hysteresis: target = room + 2 °C; warm both together above target: OFF (not before 30 s after ON); cool: ON again only at <= target - 0.5 and >= 30 s after OFF.
 12. Min OFF: time from "HEATER OFF" to next "HEATER ON" >= 30 s.
 13. STOP (hold SW5 >= 1.2 s) is immediate even < 30 s after ON. Note if holding SW5 while stopped briefly clicks ON (known quirk E1, fix in Stage 4).
@@ -192,7 +192,7 @@ K4. Mode change while the relay is ON: OFF at once (Serial RELAY OFF), no ON in 
 K5. Hysteresis over BLE only: Heat hysteresis 0F-00 (1.5) and Cool hysteresis (6e259bc4-...) 19-00 (2.5) accepted; E8-03 => OUT_OF_RANGE; buttons/screen cannot change them.
 K6. Target -5.0 over BLE (CE-FF) accepted and shown; -6.0 (C4-FF) rejected; buttons stop at -5.
 K7. Under-temp lockout (only if a sensor can safely be put in ice+salt or a freezer at <= -10 °C; otherwise skip): relay OFF at once, "TOO COLD", bit 12; stays until STOP and sensor > -5.
-K8. Wrong direction: COOL with target = room - 3 while holding BOTH sensors together in the hand (or both in the same warm water; one sensor alone gives DISAGREE/fault instead) (avg rises >= 1 °C during >= 10 min of relay ON) => relay OFF, "WRONG DIR", bit 11; START is blocked until STOP. In HEAT: put the sensors in cold water after switch-ON (avg falls >= 1 °C during >= 10 min ON) => same.
+K8. Wrong direction: COOL with target = room - 3 while holding BOTH sensors together in the hand (or both in the same warm water; since decision 67 one sensor alone only moves the average by half) (avg rises >= 1 °C during >= 10 min of relay ON) => relay OFF, "WRONG DIR", bit 11; START is blocked until STOP. In HEAT: put the sensors in cold water after switch-ON (avg falls >= 1 °C during >= 10 min ON) => same.
 K9. CH1 never lights or clicks in K1-K8.
 K10. BLE disconnect during COOL: control continues.
 K11. Over-temperature tests stay excluded (never heat a sensor above 100 °C).
@@ -239,6 +239,64 @@ A26. Over-temperature: NOT tested on the bench.
 A27. BLE disconnect while the relay is ON: control, buzzer and display unchanged.
 A28. Relay and buzzer silent/OFF through an upload and a BOOT reset.
 
+
+## Sensor average and per-sensor BLE (decisions 67, 68), NO appliance; relay LED only
+Source: qa-safety APPROVED FOR COMPILE AND BENCH TEST 2026-12-08 (feat/sensor-average).
+D1. Boot: relay LED OFF, buzzer silent. nRF Connect: Live is 20 bytes; bytes 16-17 = sensor 1, 18-19 = sensor 2 (0.1 °C LE); bytes 0-1 about their average.
+D2. HEAT, target above the average, START. One sensor in water > 20 °C warmer/colder than the other: status bit 2 set; relay LED keeps following the average + hysteresis; no buzzer; no ERR/fault text on screen; no lockout. Difference <= 20 °C: bit 2 clears.
+D3. Unplug one sensor while cooking: relay OFF at once, S1/S2 FAULT, long alarm, its Live field = FF-7F, the other field still valid. Replug: fault clears, control resumes after the min OFF time.
+D4. Both unplugged while cooking: relay OFF, S1+S2 FAULT, NO READING after 10 s, alarm; offsets 0, 16, 18 all FF-7F.
+D5. Decision 68: while stopped unplug one sensor: fault on screen, NO buzzer. START with it still unplugged: long alarm right after START, relay stays OFF. Separate run: unplug and replug while stopped: no buzzer at all.
+D6. Fault alarmed while cooking, STOP, START again without fixing it: expected NO second alarm unless the fault was clear >= 10 s (open question H1).
+D7. Over-temperature 105 °C on one sensor: only if it can be reached safely; otherwise record "not tested".
+D8. BLE disconnect while relay ON: relay keeps following the thermostat; Live resumes on reconnect.
+D9. EN reset / power cycle during cooking: relay OFF after boot, no buzzer, cooking not active.
+D10. Timer end and program end still give the long alarm.
+
+## Software emergency stop on GPIO14 (decisions 69, 72), NO appliance; relay LED only
+SOFTWARE stop, NOT a certified emergency stop: an independent hardware mains cut-off remains required. Setup: relay LED / continuity on CH2 COM-NO only, Serial 115200, sensors connected. Steps marked (qa) may be extended after the qa-safety review.
+E0. Wiring check (closes the ASSUMED in decision 72): GPIO14 reads HIGH at rest and LOW only while the onboard button (the one that is not BOOT) is held. Report the result to the Lead.
+E1. Not cooking: press GPIO14. Serial "ESTOP response: N us", screen "STOP", relay LED stays OFF, no buzzer.
+E2. HEAT, target above room, START, wait for the relay LED ON. Press GPIO14: relay LED OFF at once (no 30 s min-ON wait), "ESTOP response: N us", "STOP" on screen, cooking stopped.
+E2b. (qa re-review, best effort) HEAT, target above room; START right after a relay OFF so the 30 s min-OFF runs; press GPIO14 repeatedly around the moment the 30 s ends. Pass: no "RELAY ON" line after an "ESTOP response" line until the SW1 release, no LED flicker. A flicker = the microsecond residual window was hit: record it, do not call it a fail.
+E2c. Repeat E2 in COOL mode (target below room, relay LED only, no compressor): relay OFF at once; after the SW1 release and START, no ON before 300 s (min-OFF COOL).
+Note E1/E2: a STATUS line right after "ESTOP response" may show `running=0 request=HEAT_ON` (stale request of that pass): expected.
+E3. While STOP is shown: START from SW5 (if it works), from the GPIO13 button and from BLE (result 7 BUSY): nothing starts, relay stays OFF. SW2/SW3/SW4 and a short SW1 press change nothing (Serial "ignored (STOP latched)").
+E4. Hold SW1 for 3 s: one "released" line, "STOP" disappears, relay still OFF, cooking NOT started. A normal START then works again. Release SW1 before 3 s: still latched.
+E5. Press GPIO14 again while already latched: relay stays OFF, a line marked "(repeat, already latched)".
+E6. EN reset / power cycle while latched: boots with relay OFF, not cooking, no STOP shown.
+E6a. Boot with the GPIO14 button held: relay OFF, not latched (no FALLING edge); on release at most one "ESTOP response" line. Write down which.
+E6b. Hold GPIO14 for 2 s while not latched: count the "ESTOP response" lines (2 = release bounce, qa finding 4).
+E6c. With a sensor fault active, press GPIO14: "STOP" shown first, other faults keep rotating; after the SW1 release the fault still keeps the relay OFF.
+E6d. Change a setting, press GPIO14 within about 5 s (during the delayed NVS save): it must still latch; note N.
+E6e. 5 minutes of normal use with many presses: no watchdog reset.
+E7. Response time, 10 presses: repeat E2 ten times (START, relay ON, press GPIO14, read N, release with SW1 3 s). Record the 10 values of N in us, then min, mean and max. N = ISR timestamp to the firmware writing the OFF level to the relay pin; it includes waiting for the next loop() pass (expected up to the worst-case loop() time in worklog 2026-12-11, "E-stop implementation"). N EXCLUDES the button-edge-to-ISR delay and the relay's mechanical release, so it is a LOWER BOUND of the real button-to-contact time. A press during an NVS save is stamped late (core 3.3.11: CONFIG_ARDUINO_ISR_IRAM not set), so its N looks too small. Count only the first "ESTOP response" line of each press; note any press with no line (missed) or a second "(repeat, already latched)" line (release bounce).
+| Press | N (us) |
+|---|---|
+| 1 | |
+| 2 | |
+| 3 | |
+| 4 | |
+| 5 | |
+| 6 | |
+| 7 | |
+| 8 | |
+| 9 | |
+| 10 | |
+| min / mean / max | / / |
+
+## Course submission scenarios (decision 74), NO appliance; relay LED only
+Serial terminal open on the board's port (line ending Newline). Fill "Actual" ONLY from what you saw on the board; leave "not run" otherwise.
+
+| # | Requirement | Action | Expected | Actual |
+|---|---|---|---|---|
+| S1 | Normal operation and mode changes | HEAT, target = room + 3 °C (buttons or `TARGET`), START (GPIO13 short). Warm both sensors in the hand until avg >= target. Then `MODE COOL`, target = room - 3, START | IDLE -> HEAT ON: relay LED ON within 30 s (min OFF), screen green, "HEAT ON". At target: relay OFF, "AT TARGET", double beep. Mode change while ON: relay OFF at once. COOL: relay ON only after the 5 min min OFF | |
+| S2 | Input while display and communication keep working | REPORT ON; while cooking, press SW2/SW3/SW4 repeatedly and type `STATUS` | Selection blinks and values change at once; STATUS lines keep arriving every 2 s without gaps; the timer keeps counting; no reset | |
+| S3 | UART report and control command, bad command rejected | Send `STATUS`, `TARGET 45.5`, `TARGET 150`, `TARGET abc`, `FLY`, a 70-character line, `STOP` | `STATUS t=...`; `OK TARGET 45.5` and the screen shows 45.5; `ERR OUT_OF_RANGE -5.0..100.0` (target unchanged); `ERR BAD_ARG`; `ERR UNKNOWN FLY`; `ERR TOO_LONG`; `OK STOP` and the relay OFF | |
+| S4 | Defined fault and the system's response | Cooking, relay ON. Disconnect the DQ wire of both sensors (or the shared GND) | Within <= 10 s: relay OFF at once (no min-ON wait), screen ERR/fault text, buzzer alarm, `bits` shows the sensor-fault bits; START does not turn the relay ON. Reconnect: readings valid again, relay may switch ON after the min OFF | |
+| S5 | Response time vs target (target: <= 100 ms ISR -> relay OFF, decision 74) | Bench E7: 10 times START, relay ON, press KEY (GPIO14), read `ESTOP response: N us`, release (SW1 3 s) | All 10 values <= 100 000 us; record min / mean / max. Relay LED OFF at once, "STOP" shown, `START` over UART answers `ERR BUSY` while latched | |
+| S3b | UART edge cases (qa-safety review) | (1) Line ending "Both NL & CR", send `status`. (2) `TARGET 45` + 54 spaces (63 chars); then a 64-char line. (3) `TARGET 45abc`, `TARGET 1e2`, `TARGET nan`, `TARGET`, `TARGET 45 5`. (4) `STOP now`, `MODE HEAT now`, `MODE COOL` then `MODE HEAT`. (5) `REPORT OFF`, `STATUS`, `REPORT ON`. (6) Paste several hundred characters with newlines. (7) E-stop latched: `START`, `STATUS`; release, `START`. (8) 30-char unknown word | (1) STATUS line. (2) `OK TARGET 45.0`; `ERR TOO_LONG`. (3) each `ERR BAD_ARG`, target unchanged. (4) `ERR BAD_ARG` x2; `OK MODE COOL` (screen COOL), `OK MODE HEAT`. (5) periodic lines stop, STATUS answers; first periodic line ~2 s after ON. (6) one reply per line, display keeps updating, no reboot. (7) `ERR BUSY`, `estop=1`, relay OFF; after release `OK START`. (8) `ERR UNKNOWN` + first 16 chars | |
+| S6 | Bad input on buttons (bonus) | With the target selected, hold SW3 past 100.0; while E-stop latched press GPIO13 | Target stops at 100.0 (clamped by config_store); START refused, relay stays OFF | |
 
 ## Results log
 (The Lead adds the date, stage and what the human reported.)

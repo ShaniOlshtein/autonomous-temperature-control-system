@@ -8,6 +8,8 @@
 enum CookingResult : uint8_t { COOKING_OK = 0, COOKING_BUSY, COOKING_NO_PROGRAM };
 
 // Manual START.
+//  - The software E-stop is latched (safetyIsEstopLatched(), decisions 69, 72): COOKING_BUSY,
+//    nothing changes (checked first).
 //  - A program runs: COOKING_BUSY, nothing changes.
 //  - Already cooking manually: COOKING_OK, nothing changes (remaining time and the current
 //    second are kept).
@@ -23,7 +25,8 @@ void cookingStop();
 
 // Starts the program stored in config_store at step 0 (programStart(), program.h rules: takes
 // over manual cooking; a running program restarts at step 0). COOKING_NO_PROGRAM if no program
-// is stored (nothing changes).
+// is stored (nothing changes). COOKING_BUSY while the software E-stop is latched (checked first,
+// nothing changes; decisions 69, 72).
 CookingResult cookingStartProgram();
 
 // True while cooking is active (manual or program).

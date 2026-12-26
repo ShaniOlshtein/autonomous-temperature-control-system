@@ -15,6 +15,8 @@
 #include "timer.h"
 #include "program.h"
 #include "config_store.h"
+#include "cooking.h"
+#include "input.h"
 
 // The watchdog timeout is the core's TWDT configuration (core 3.3.11 sdkconfig); the sketch does
 // not change it. These checks stop the build if the core's configuration ever differs.
@@ -41,6 +43,7 @@ static bool wrongDirectionFault = false;
 static bool watchdogArmed = false;
 static bool watchdogArmAttempted = false;
 static uint16_t lastPrintedStatus = 0xFFFF;     // forces one status line on the first update
+static bool estopLatched = false;               // software E-stop latch (decision 69); RAM only, loop task only
 
 // Writes the controlled relay pin (RELAY_HEATER_PIN, CH2). In dry-run mode the pin is always driven inactive.
 static void writeRelayPin(bool on)
@@ -204,6 +207,8 @@ static void updateLatches(unsigned long now, bool cooking)
   }
 }
 
+static void estopTakeAndHandle(); // software E-stop, defined below
+
 void safetyUpdate()
 {
   unsigned long now = millis();
@@ -216,12 +221,20 @@ void safetyUpdate()
   float coldest = sensorsGetColdestTemp();
   ThermostatRequest request = thermostatGetRequest();
 
+  // A press after safetyEstopUpdate() in this pass is taken here, right before the relay decision
+  // (qa-safety finding 3): the relay is forced OFF and estopLatched is set, so `fault` below is true
+  // and the relay cannot switch ON in this pass. cookingStop() here leaves a consistent state: the
+  // program and cooking flags are cleared together; `cooking` above is only used by updateLatches()
+  // (already run; its STOP-dependent releases happen in the next pass); the status bits, the buzzer
+  // and displayUiRedrawIfNeeded() read the cooking state fresh after this call.
+  estopTakeAndHandle();
+
   // Independent clamp: never ON at/above the hard max, at/below the hard min, or without a reading,
   // whatever the target and the mode.
   bool hardLimitBlocks = isnan(hottest) || hottest >= SAFETY_HARD_MAX_C ||
                          isnan(coldest) || coldest <= SAFETY_HARD_MIN_C;
   bool fault = !sensorsOk() || overTempLockout || underTempLockout || wrongDirectionFault ||
-               hardLimitBlocks || (watchdogArmAttempted && !watchdogArmed);
+               hardLimitBlocks || (watchdogArmAttempted && !watchdogArmed) || estopLatched;
 
   // Interlock (decision 62): an ON request counts only if it matches the current mode.
   bool requestOnForMode = (request == THERMOSTAT_HEAT_ON && isHot) ||
@@ -268,7 +281,7 @@ void safetyUpdate()
   if (status != lastPrintedStatus)
   {
     lastPrintedStatus = status;
-    Serial.printf("STATUS 0x%04X: s1Fault=%d s2Fault=%d disagree=%d stale=%d overTemp=%d underTemp=%d "
+    Serial.printf("STATUS 0x%04X: s1Fault=%d s2Fault=%d diffWarn=%d stale=%d overTemp=%d underTemp=%d "
                   "wrongDir=%d heat=%d cool=%d mode=%s running=%d timerFinished=%d progRunning=%d "
                   "progFinished=%d request=%s\n",
                   status,
@@ -288,6 +301,79 @@ void safetyUpdate()
                   (status & SAFETY_STATUS_PROGRAM_FINISHED) ? 1 : 0,
                   requestName(request));
   }
+}
+
+// ---- Software emergency stop (decisions 69, 72). NOT a certified emergency stop.
+
+// Drives the controlled relay pin inactive and re-asserts the unused relay inactive (pins.h level
+// constants only, human condition of decision 72), then does setRelay()'s OFF bookkeeping. The
+// minimum-OFF time restarts only if the relay was ON. Returns true if the relay was ON.
+static bool estopForceRelayOff()
+{
+  digitalWrite(RELAY_HEATER_PIN, RELAY_INACTIVE_LEVEL);
+  writeCoolerPinInactive();
+  bool wasOn = relayOn;
+  if (wasOn)
+  {
+    relayOn = false;
+    lastRelaySwitchMillis = millis();
+  }
+  return wasOn;
+}
+
+// Takes a pending E-stop request (input.h) and handles it: relay OFF, measurement, latch,
+// cookingStop(), "ESTOP response" print. The ONE routine for safetyEstopUpdate() and safetyUpdate(),
+// so the print and the measurement are identical from both call sites. No request => no effect.
+static void estopTakeAndHandle()
+{
+  uint32_t isrMicros = 0;
+  if (!inputTakeEstopRequest(&isrMicros))
+  {
+    return;
+  }
+
+  // Relay OFF first; the stamp is taken right after the pin write.
+  digitalWrite(RELAY_HEATER_PIN, RELAY_INACTIVE_LEVEL);
+  uint32_t offMicros = (uint32_t)micros();
+  bool wasOn = estopForceRelayOff();
+
+  bool repeat = estopLatched;
+  estopLatched = true;
+  cookingStop();
+
+  uint32_t responseUs = offMicros - isrMicros; // unsigned subtraction: correct across the micros() wrap
+  Serial.printf("ESTOP response: %lu us%s (relay was %s%s)\n",
+                (unsigned long)responseUs,
+                repeat ? " (repeat, already latched)" : "",
+                wasOn ? "ON" : "OFF",
+                SAFETY_DRY_RUN ? ", dry-run" : "");
+}
+
+void safetyEstopUpdate()
+{
+  estopTakeAndHandle();
+}
+
+bool safetyIsEstopLatched()
+{
+  return estopLatched;
+}
+
+void safetyEstopRelease()
+{
+  if (!estopLatched)
+  {
+    return;
+  }
+  estopLatched = false;
+  estopForceRelayOff(); // the relay is already OFF while latched; asserted again
+  // IDLE: nothing could start while latched (cooking.* refuses START), so cooking is already
+  // stopped. Defensive stop only if something is still active (normally never: one line printed).
+  if (cookingIsActive())
+  {
+    cookingStop();
+  }
+  Serial.println("ESTOP released: IDLE, relay OFF (START needed to cook)");
 }
 
 bool safetyIsRelayOn()

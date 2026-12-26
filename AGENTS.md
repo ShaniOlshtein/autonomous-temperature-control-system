@@ -32,6 +32,7 @@ Ignore `docs/for_humans/` (human-only reading, not instructions).
 |---|---|
 | `pins.h`, `docs/hardware.md`, `tft_setup/` (verbatim copy of the TFT_eSPI setup) | hardware-pins |
 | `thermostat.*`, `safety.*` (incl. `safety.h` hard limits), `sensors.*`, `timer.*`, main `.ino` (`setup()`/`loop()` only call each module's init/update) | control-logic |
+| `serial_cmd.*` (UART command interface, decision 74; contract `docs/uart_spec.md`) | control-logic |
 | `ble_service.*`, `docs/ble_spec.md` (wire format and BLE security only) | ble-service |
 | `config_store.*` (settings table, ranges, defaults, NVS, conflict rule) | config-store |
 | `display_ui.*`, `input.*` (buttons) | display-ui |

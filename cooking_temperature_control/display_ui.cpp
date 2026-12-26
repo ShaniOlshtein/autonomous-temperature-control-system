@@ -7,6 +7,8 @@
 // Decision 66: no selection blink while cooking except for SELECTION_BLINK_COOKING_MS after a
 // navigation/edit press; "AT TARGET OFF" status when the relay went OFF at the target; "--:--"
 // for a cooking run without a countdown ("no timer", START at 00:00).
+// Decision 67: a difference between the sensors is not a screen fault (no "DISAGREE"); it is a
+// BLE-only warning. OVERHEAT (hottest sensor above the hard maximum) is shown as before.
 // This module never switches a relay and never writes a setting.
 #include <SPI.h>
 #include <TFT_eSPI.h>
@@ -126,15 +128,24 @@ static void formatTemp(TFT_eSprite& spr, float t, bool decimal, char* buf, size_
   snprintf(buf, n, "%s%ld", (deci < 0 && whole != 0) ? "-" : "", whole);
 }
 
-// Most faults that can be active at once (OVERHEAT, TOO COLD, WRONG DIR, S1/S2, DISAGREE, NO READING).
+// Most faults that can be active at once (STOP, OVERHEAT, TOO COLD, WRONG DIR, S1/S2, NO READING).
 static const uint8_t MAX_FAULTS = 6;
 
 // Active faults from the safety status bits, in priority order (decision 64:
-// OVERHEAT > TOO COLD > WRONG DIR > S1/S2 FAULT > DISAGREE > NO READING). Returns the count.
+// OVERHEAT > TOO COLD > WRONG DIR > S1/S2 FAULT > NO READING). Returns the count.
+// Decision 67: the sensor-difference bit (status bit 2) is a BLE-only warning and is not listed.
+// Decision 72: a latched software STOP (safetyIsEstopLatched(), no status bit) is listed FIRST as
+// "STOP"; other faults keep rotating with it. Side effects (accepted): it suppresses
+// "AT TARGET OFF" and shows "ERR: STOP" on the pairing overlay.
 static uint8_t collectFaults(uint16_t bits, const char* out[], uint8_t maxOut)
 {
   uint8_t count = 0;
   const char* list[MAX_FAULTS];
+
+  if (safetyIsEstopLatched())
+  {
+    list[count++] = "STOP";
+  }
 
   if (bits & SAFETY_STATUS_OVERTEMP_LOCKOUT)
   {
@@ -161,10 +172,6 @@ static uint8_t collectFaults(uint16_t bits, const char* out[], uint8_t maxOut)
   else if (s2)
   {
     list[count++] = "S2 FAULT";
-  }
-  if (bits & SAFETY_STATUS_SENSORS_DISAGREE)
-  {
-    list[count++] = "DISAGREE";
   }
   if (bits & SAFETY_STATUS_SENSOR_STALE)
   {
