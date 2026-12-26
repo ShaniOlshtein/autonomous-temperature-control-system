@@ -253,6 +253,38 @@ D8. BLE disconnect while relay ON: relay keeps following the thermostat; Live re
 D9. EN reset / power cycle during cooking: relay OFF after boot, no buzzer, cooking not active.
 D10. Timer end and program end still give the long alarm.
 
+## Software emergency stop on GPIO14 (decisions 69, 72), NO appliance; relay LED only
+SOFTWARE stop, NOT a certified emergency stop: an independent hardware mains cut-off remains required. Setup: relay LED / continuity on CH2 COM-NO only, Serial 115200, sensors connected. Steps marked (qa) may be extended after the qa-safety review.
+E0. Wiring check (closes the ASSUMED in decision 72): GPIO14 reads HIGH at rest and LOW only while the onboard button (the one that is not BOOT) is held. Report the result to the Lead.
+E1. Not cooking: press GPIO14. Serial "ESTOP response: N us", screen "STOP", relay LED stays OFF, no buzzer.
+E2. HEAT, target above room, START, wait for the relay LED ON. Press GPIO14: relay LED OFF at once (no 30 s min-ON wait), "ESTOP response: N us", "STOP" on screen, cooking stopped.
+E2b. (qa re-review, best effort) HEAT, target above room; START right after a relay OFF so the 30 s min-OFF runs; press GPIO14 repeatedly around the moment the 30 s ends. Pass: no "RELAY ON" line after an "ESTOP response" line until the SW1 release, no LED flicker. A flicker = the microsecond residual window was hit: record it, do not call it a fail.
+E2c. Repeat E2 in COOL mode (target below room, relay LED only, no compressor): relay OFF at once; after the SW1 release and START, no ON before 300 s (min-OFF COOL).
+Note E1/E2: a STATUS line right after "ESTOP response" may show `running=0 request=HEAT_ON` (stale request of that pass): expected.
+E3. While STOP is shown: START from SW5 (if it works), from the GPIO13 button and from BLE (result 7 BUSY): nothing starts, relay stays OFF. SW2/SW3/SW4 and a short SW1 press change nothing (Serial "ignored (STOP latched)").
+E4. Hold SW1 for 3 s: one "released" line, "STOP" disappears, relay still OFF, cooking NOT started. A normal START then works again. Release SW1 before 3 s: still latched.
+E5. Press GPIO14 again while already latched: relay stays OFF, a line marked "(repeat, already latched)".
+E6. EN reset / power cycle while latched: boots with relay OFF, not cooking, no STOP shown.
+E6a. Boot with the GPIO14 button held: relay OFF, not latched (no FALLING edge); on release at most one "ESTOP response" line. Write down which.
+E6b. Hold GPIO14 for 2 s while not latched: count the "ESTOP response" lines (2 = release bounce, qa finding 4).
+E6c. With a sensor fault active, press GPIO14: "STOP" shown first, other faults keep rotating; after the SW1 release the fault still keeps the relay OFF.
+E6d. Change a setting, press GPIO14 within about 5 s (during the delayed NVS save): it must still latch; note N.
+E6e. 5 minutes of normal use with many presses: no watchdog reset.
+E7. Response time, 10 presses: repeat E2 ten times (START, relay ON, press GPIO14, read N, release with SW1 3 s). Record the 10 values of N in us, then min, mean and max. N = ISR timestamp to the firmware writing the OFF level to the relay pin; it includes waiting for the next loop() pass (expected up to the worst-case loop() time in worklog 2026-12-11, "E-stop implementation"). N EXCLUDES the button-edge-to-ISR delay and the relay's mechanical release, so it is a LOWER BOUND of the real button-to-contact time. A press during an NVS save is stamped late (core 3.3.11: CONFIG_ARDUINO_ISR_IRAM not set), so its N looks too small. Count only the first "ESTOP response" line of each press; note any press with no line (missed) or a second "(repeat, already latched)" line (release bounce).
+| Press | N (us) |
+|---|---|
+| 1 | |
+| 2 | |
+| 3 | |
+| 4 | |
+| 5 | |
+| 6 | |
+| 7 | |
+| 8 | |
+| 9 | |
+| 10 | |
+| min / mean / max | / / |
+
 ## Results log
 (The Lead adds the date, stage and what the human reported.)
 - 2026-11-18 — Stage 0: compile and upload OK; buttons not responding (first report).

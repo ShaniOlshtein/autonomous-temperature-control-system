@@ -4,9 +4,15 @@
 #include "cooking.h"
 #include "timer.h"
 #include "program.h"
+#include "safety.h"
 
 CookingResult cookingStartManual()
 {
+  if (safetyIsEstopLatched())
+  {
+    Serial.println("Cooking: manual START refused (STOP latched)");
+    return COOKING_BUSY; // decisions 69, 72: no START from any source while the software E-stop is latched
+  }
   if (programIsRunning())
   {
     Serial.println("Cooking: manual START refused (program running)");
@@ -31,6 +37,11 @@ void cookingStop()
 
 CookingResult cookingStartProgram()
 {
+  if (safetyIsEstopLatched())
+  {
+    Serial.println("Cooking: program START refused (STOP latched)");
+    return COOKING_BUSY; // decisions 69, 72
+  }
   return programStart() ? COOKING_OK : COOKING_NO_PROGRAM;
 }
 

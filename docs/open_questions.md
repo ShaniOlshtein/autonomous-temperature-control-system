@@ -60,3 +60,7 @@ Found in `cooking_temperature_control.ino` (479 lines, `main` 43e3339). For each
 ## H. Alerts — open on 2026-12-08
 - H1. (non-blocking) A fault that already alarmed and never cleared for 10 s does not alarm again on the next START (decision 66 re-arm logic kept). Should every START re-arm all fault bits so any fault present at START always sounds? control-logic recommends yes (small buzzer.cpp change). Relay safety is unaffected either way.
 - H2. (cosmetic) Status bit 2 (sensor difference > 20 °C) is not aged: if reads stop, it keeps its last value while bit 8 (stale) is set.
+
+## I. Software E-stop (decisions 69-73) — open on 2026-12-11
+- I1. (non-blocking) ESP32-S3 internal pull-up value and GPIO input hysteresis from the official Espressif datasheet (not in the repo). Decides the real release-edge time constant on GPIO14 and whether a slow release can create extra FALLING edges (bench step E6b shows it in practice).
+- I2. (non-blocking) GPIO14 wiring (KEY -> GPIO14, HIGH at rest / LOW pressed) ASSUMED until the human's board check E0.

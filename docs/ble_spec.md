@@ -120,14 +120,15 @@ Primary service UUID: `68fda9ea-ea0f-44dd-bbcd-6dbcf317ff2a`
 ## 8. Commands (id 7)
 | Code | Command | Result |
 |---|---|---|
-| 1 | START (manual) | 0 OK (also when already cooking); 7 BUSY while a program runs |
+| 1 | START (manual) | 0 OK (also when already cooking); 7 BUSY while a program runs or while the software emergency stop is latched (decision 69) |
 | 2 | STOP | 0 OK; always executed, stops cooking and any program; never rate-limited |
 | 3 | RESET TO DEFAULTS | 7 BUSY while cooking; else all settings to defaults and the stored program cleared |
-| 4 | START PROGRAM | 0 OK; 8 NO_PROGRAM when none is stored; 7 BUSY if refused by control |
+| 4 | START PROGRAM | 0 OK; 8 NO_PROGRAM when none is stored; 7 BUSY if refused by control or while the software emergency stop is latched (decision 69) |
 | 5 | CLEAR PROGRAM | 0 OK (also when none was stored) |
 | other | - | 4 BAD_VALUE |
 
 START/STOP use the same control path as the buttons (`cooking.h`, owner control-logic). BLE never switches a relay.
+The latched software emergency stop has no status bit (decision 72); it is released only on the device (hold ADKeyboard SW1 for 3 s).
 
 ## 9. Event (notify, 5 bytes)
 | Offset | Size | Field |

@@ -5,7 +5,7 @@
 
 // ---- Reserved pins (documentation only — DO NOT USE for anything else)
 // Display: data D0..D7 = 39,40,41,42,45,46,47,48 | RST=5 CS=6 DC=7 WR=8 RD=9
-// Board: 15 (power on), 4 (battery voltage), 0 (BOOT button), 14 (second onboard button)
+// Board: 15 (power on), 4 (battery voltage), 0 (BOOT button)
 // Not usable: 19/20 (native USB), 26..37 (flash / octal PSRAM)
 
 // ---- Pins used by the sketch (CONFIRMED; same names as the existing code)
@@ -33,6 +33,13 @@
 // Digital input only (GPIO13 is ADC2_CH2; it is never read as analog). Same function as ADKeyboard SW5; SW5 keeps working.
 #define START_STOP_BUTTON_PIN           13   // external START/STOP button to GND, INPUT_PULLUP, active LOW (decision 61)
 #define START_STOP_BUTTON_ACTIVE_LEVEL  LOW  // pressed = LOW; never hardcode the level elsewhere
+
+// ---- Software emergency stop button (decision 69, 72). SOFTWARE stop, NOT a certified E-stop.
+// Onboard button S3 "KEY": schematic T_Display_S3.pdf (4/29/2024): R3 100K pull-up to 3V3,
+// switch to GND, C14 100nF to GND; LilyGO pin_config.h PIN_BUTTON_2 = 14. Active level ASSUMED
+// until the human's board check (HIGH at rest, LOW pressed). Firmware: INPUT_PULLUP + FALLING interrupt.
+#define ESTOP_BUTTON_PIN           14
+#define ESTOP_BUTTON_ACTIVE_LEVEL  LOW   // pressed = LOW, interrupt on FALLING
 
 // ---- Buzzer (CONFIRMED by the human, decision 66; wiring in docs/hardware.md "Buzzer (decision 66)")
 // Active buzzer: plain digital ON/OFF (no PWM/tone). Drive it to BUZZER_INACTIVE_LEVEL as early as possible in setup().

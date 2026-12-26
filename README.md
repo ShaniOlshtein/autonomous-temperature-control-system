@@ -114,3 +114,14 @@ sprite refreshes do not cover the static frame.
 
 ---
 Created from the `cooking_temperature_control.ino` sketch in this repository.
+
+
+
+
+
+
+
+
+
+
+0

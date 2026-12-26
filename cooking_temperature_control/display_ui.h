@@ -5,6 +5,8 @@
 // Stage 4 (decision 58): status lines (heater, faults, BLE, timer/program finished), program view
 // in the timer column, h:mm:ss from 100 min, rounded temperatures, rendering at about 5 Hz.
 // Decision 67: the sensor-difference status bit is not shown on the screen (BLE-only warning).
+// Decision 72: while safetyIsEstopLatched() the fault line (current column) shows "STOP" first;
+// other faults keep rotating with it every 1.5 s.
 
 // Editable fields, in navigation order (declared only here; also used by input.*).
 enum SelectionField

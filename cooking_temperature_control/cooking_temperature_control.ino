@@ -47,6 +47,7 @@ void setup()
 
 void loop()
 {
+  safetyEstopUpdate();       // FIRST: software E-stop request from the ISR => relay OFF + latch (decisions 69, 72; NOT a certified E-stop)
   inputUpdate();
   configUpdate();            // deferred NVS save (CONFIG_SAVE_DELAY_MS after the last change)
   bleServiceUpdate();        // applies queued BLE writes/commands before timer/program/thermostat in this pass
